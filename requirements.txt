@@ -12,10 +12,10 @@ Flask==3.1.3
 Werkzeug==3.1.9
 
 # --- .env loading (python-dotenv) ---
-python-dotenv==1.2.2
+python-dotenv==1.2.4
 
 # --- HTTP client (all registrar / marketplace connectors) ---
-requests==2.32.5
+requests==2.34.2
 
 # --- Background jobs (sync loops, DNS verification) ---
 APScheduler==3.11.3
