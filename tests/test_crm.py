@@ -6042,7 +6042,9 @@ class TestMarketplaceUnstoppableParity(unittest.TestCase):
         try:
             conn = crm.get_db()
             try:
-                with mock.patch.dict(os.environ, {'UNSTOPPABLE_API_KEY': 'ud_test_key'}), \
+                with mock.patch.dict(os.environ, {'UNSTOPPABLE_API_KEY': 'ud_test_key',
+                                                  'UNSTOPPABLE_VERIFY_TXT_HOST': '@',
+                                                  'UNSTOPPABLE_VERIFY_TXT_VALUE': 'ud-crm-ci-fixture-token'}), \
                      mock.patch.object(crm.UD_MARKET, 'create_external_marketplace_listing',
                                        return_value={'success': False,
                                                      'error': 'Domain not found in your portfolio'}), \
@@ -17329,8 +17331,13 @@ class TestPrePushLotASecurityAndDualMail(unittest.TestCase):
             self.assertEqual(len(baks), cs.MAX_ENV_BACKUPS)
 
             chmod_calls = []
+            def _fake_chmod(path, mode, *args, **kwargs):
+                # POSIX shutil.copy2 (copystat) calls os.chmod with a
+                # follow_symlinks keyword argument - the mock must accept it
+                # (the Windows copystat path does not pass it).
+                chmod_calls.append((path, mode))
             with mock.patch.object(cs.os, 'name', 'posix'), \
-                 mock.patch.object(cs.os, 'chmod', lambda p, m: chmod_calls.append((p, m))):
+                 mock.patch.object(cs.os, 'chmod', _fake_chmod):
                 cs.save_ui_config(conn, {'CUSTOM_SMTP_USER': 'u_chmod@example.com'}, sync_to_env=True, env_path=env_p)
             self.assertTrue(any(m == 0o600 and '.env.bak_' in os.path.basename(p) for p, m in chmod_calls), chmod_calls)
         finally:
