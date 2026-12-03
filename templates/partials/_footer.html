@@ -1,0 +1,70 @@
+<footer class="dh-footer">
+    <div class="dh-footer-inner">
+        <div>
+            <a href="/" class="dh-brand-box" style="padding:0; height:auto; border:none;">
+                <div class="dh-brand-logo" style="width:32px; height:32px;">
+                    <svg width="18" height="18"><use href="#logo-domainhub"></use></svg>
+                </div>
+                <div class="dh-brand-text">
+                    <span class="dh-brand-title" style="font-size:16px;">{{ app_name or 'DomainHub' }}</span>
+                    <span class="dh-brand-sub">{{ app_brand_subtitle or 'Investor Portfolio Console' }}</span>
+                </div>
+            </a>
+            <p class="dh-footer-tagline">
+                Smart Domain Portfolio Management. 100% driven by your SQLite database (portfolio.db - {{ db_table_count }} tables) and secret environment variables (.env).
+            </p>
+        </div>
+
+        <div>
+            <div class="dh-footer-col-title">Product</div>
+            <ul class="dh-footer-links">
+                <li><button type="button" class="dh-footer-link" onclick="switchCrmView('view-domains')">Portfolio Manager</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="switchCrmView('view-marketplaces')">6-Marketplace Syndication</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="switchCrmView('view-automations')">HTTPS Sales Landers</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="openSettingsSubtab('settings-pricing')">Pricing Calibration</button></li>
+            </ul>
+        </div>
+
+        <div>
+            <div class="dh-footer-col-title">Resources</div>
+            <ul class="dh-footer-links">
+                <li><a href="/how-it-works" class="dh-footer-link">API Docs &amp; Architecture</a></li>
+                <li><a href="/assistant" class="dh-footer-link">CRM Domain Assistant</a></li>
+                <li><button type="button" class="dh-footer-link" onclick="switchCrmView('view-wino')">Wino AI News Hunter</button></li>
+                <li><a href="/api/sedo/export-csv" class="dh-footer-link">Sedo Bulk CSV Importer</a></li>
+            </ul>
+        </div>
+
+        <div>
+            <div class="dh-footer-col-title">Database &amp; Security</div>
+            <ul class="dh-footer-links">
+                <li><button type="button" class="dh-footer-link" onclick="openSettingsSubtab('settings-apis')">API Connectors Health Status</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="openSettingsSubtab('settings-nslock')">NS Lock &amp; Records Policy</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="openSettingsSubtab('settings-purelymail')">PurelyMail Catch-All</button></li>
+                <li><button type="button" class="dh-footer-link" onclick="openSettingsSubtab('settings-maintenance')">Backup portfolio.db</button></li>
+            </ul>
+        </div>
+
+        <div>
+            <div class="dh-footer-socials">
+                <a href="/assistant" class="dh-social-icon" title="AI Assistant">
+                    <svg width="16" height="16"><use href="#icon-sparkle"></use></svg>
+                </a>
+                <a href="/how-it-works" class="dh-social-icon" title="Documentation">
+                    <svg width="16" height="16"><use href="#icon-help"></use></svg>
+                </a>
+                <a href="/api/health" target="_blank" rel="noopener noreferrer" class="dh-social-icon" title="Health JSON">
+                    <svg width="16" height="16"><use href="#icon-database"></use></svg>
+                </a>
+            </div>
+            <div class="dh-footer-copy">
+                &copy; 2026 {{ app_name or 'DomainHub' }}. All rights reserved.<br>
+                Single Source of Truth: <code style="color:#cbd5e1;">portfolio.db</code><br>
+                AssetCurators OS v1.0.0 &middot; Created by
+                <a href="https://x.com/hafid_bas" target="_blank" rel="noopener noreferrer" style="color:#cbd5e1;">Hafid Baslam (X)</a>
+                &middot;
+                <a href="https://www.linkedin.com/in/hafid-baslam/" target="_blank" rel="noopener noreferrer" style="color:#cbd5e1;">LinkedIn</a>
+            </div>
+        </div>
+    </div>
+</footer>

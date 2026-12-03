@@ -1,0 +1,929 @@
+
+<!-- =========================================================================
+     MODAL 1 : FULL INSPECTION, 4-PRICE CALIBRATION, NS POLICY & PRICE HISTORY
+     ========================================================================= -->
+<div class="dh-modal-backdrop" id="modal-domain-inspect">
+    <div class="dh-modal" role="dialog" aria-modal="true" style="max-width: 820px;">
+        <div class="dh-modal-header">
+            <div style="display:flex; align-items:center; gap:10px;">
+                <svg width="20" height="20" style="color:var(--dh-emerald-600);"><use href="#icon-globe"></use></svg>
+                <span class="dh-modal-title" id="inspect-modal-domain-title">-</span>
+                <button type="button" class="dh-row-btn" style="font-size:11px; padding:2px 8px;" onclick="copyInspectDomainName()" title="Copy the domain name to the clipboard">Copy</button>
+                <span class="dh-badge dh-badge-listed" id="inspect-modal-status-badge">Active</span>
+            </div>
+            <button type="button" class="dh-row-btn" onclick="closeDhModal('modal-domain-inspect')" aria-label="Close">X</button>
+        </div>
+
+        <div class="dh-modal-body">
+            <input type="hidden" id="inspect-domain-hidden">
+
+            <!-- SECTION A : NAMESERVER POLICY & RECORD WRITING ON ACTIVE NS -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; background:var(--dh-bg-subtle); margin-bottom:18px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+                    <div>
+                        <div style="font-size:14px; font-weight:700; color:var(--dh-text-main);">
+                            Nameserver Policy &amp; DNS Record Routing
+                        </div>
+                        <div style="font-size:12px; color:var(--dh-text-secondary);" id="inspect-active-ns-summary">
+                            Current nameservers read from portfolio.db
+                        </div>
+                    </div>
+                    <span class="dh-badge dh-badge-pending" id="inspect-active-dns-api-badge">DNS Target</span>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; margin-top:10px;">
+                    <div>
+                        <label style="display:flex; align-items:flex-start; gap:10px; padding:10px 12px; background:#ffffff; border:1px solid var(--dh-border); border-radius:8px; cursor:pointer;">
+                            <input type="checkbox" id="inspect-ns-locked-cb" style="margin-top:3px;" onchange="window._dhUpdateInspectDnsPolicyUi && window._dhUpdateInspectDnsPolicyUi()">
+                            <div>
+                                <div style="font-size:12.5px; font-weight:700; color:var(--dh-text-main);">Lock Nameservers (Never Change the NS)</div>
+                                <div style="font-size:11.5px; color:var(--dh-text-muted);">Keeps the domain's current NS and uses their API (Cloudflare or Registrar) to add the DNS records.</div>
+                            </div>
+                        </label>
+                        <div id="inspect-ns-lock-policy-note" style="margin-top:6px; font-size:11.5px; line-height:1.5; color:var(--dh-text-secondary); min-height:14px;"></div>
+                    </div>
+
+                    <div>
+                        <label style="display:flex; align-items:flex-start; gap:10px; padding:10px 12px; background:#ffffff; border:1px solid var(--dh-border); border-radius:8px; cursor:pointer;">
+                            <input type="checkbox" id="inspect-records-unlocked-cb" style="margin-top:3px;" onchange="window._dhUpdateInspectDnsPolicyUi && window._dhUpdateInspectDnsPolicyUi()">
+                            <div>
+                                <div style="font-size:12.5px; font-weight:700; color:var(--dh-text-main);">Allow Adding All Records (A, CNAME, MX, TXT)</div>
+                                <div style="font-size:11.5px; color:var(--dh-text-muted);">Unlocks writing Web/Email records directly to the current nameservers without touching the NS.</div>
+                            </div>
+                        </label>
+                        <div id="inspect-records-policy-note" style="margin-top:6px; font-size:11.5px; line-height:1.5; color:var(--dh-text-secondary); min-height:14px;"></div>
+                    </div>
+                </div>
+
+                <div style="margin-top:12px; border-top:1px dashed var(--dh-border); padding-top:10px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="verifyDomainTruthFromInspect()">Verify the Truth Live (Real NS + Catch-All DNS + Sales Page)</button>
+                        <span style="font-size:11px; color:var(--dh-text-muted);">Click to run a live verification against the registrar &amp; PurelyMail APIs (takes ~6s).</span>
+                    </div>
+                    <div id="inspect-truth-report" style="margin-top:8px;"></div>
+                </div>
+            </div>
+
+            <!-- SECTION B : FINANCIAL MATRIX OF THE 4 PRICES (MIN OFFER <= FLOOR <= BUY NOW <= TARGET) -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+                    <div style="font-size:14px; font-weight:700; color:var(--dh-text-main);">
+                        Financial Matrix (Invariant: Min Offer &lt;= Floor &lt;= Target &lt;= Buy Now)
+                    </div>
+                    <span style="font-size:11.5px; color:var(--dh-emerald-600); font-weight:600;">USD ($)</span>
+                </div>
+
+                <div class="dh-grid-4" style="gap:12px;">
+                    <div>
+                        <label for="inspect-min-offer" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Min Offer ($)</label>
+                        <input type="number" id="inspect-min-offer" aria-label="Minimum offer in US dollars" class="dh-input" style="width:100%;" step="10" oninput="_dhRenderMpPricePreview()">
+                    </div>
+                    <div>
+                        <label for="inspect-floor-price" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Floor Price ($)</label>
+                        <input type="number" id="inspect-floor-price" aria-label="Floor price in US dollars" class="dh-input" style="width:100%;" step="10" oninput="_dhRenderMpPricePreview()">
+                    </div>
+                    <div>
+                        <label for="inspect-buy-now" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-emerald-600); margin-bottom:4px;">Buy Now / BIN ($)</label>
+                        <input type="number" id="inspect-buy-now" aria-label="Buy Now price in US dollars" class="dh-input" style="width:100%; border-color:var(--dh-emerald-500); font-weight:700;" step="10" oninput="_dhRenderMpPricePreview()">
+                    </div>
+                    <div>
+                        <label for="inspect-target-price" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Target Price ($)</label>
+                        <input type="number" id="inspect-target-price" aria-label="Target price in US dollars" class="dh-input" style="width:100%;" step="10" oninput="_dhRenderMpPricePreview()">
+                    </div>
+                </div>
+
+                <!-- BATCH-1: LIVE MARKETPLACE PRICE PREVIEW (oninput - client-side mirror of _adapt_prices_for_marketplace) -->
+                <div id="inspect-mp-price-preview" style="margin-top:12px; display:none;"></div>
+
+                <!-- DNRater BIN Estimator (on-click only - zero automatic calls) -->
+                <div style="margin-top:12px; border:1px solid var(--dh-border); border-radius:10px; padding:12px 14px; background:var(--dh-bg-subtle);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                        <div style="min-width:0;">
+                            <div style="font-size:12.5px; font-weight:700; color:var(--dh-text-main);">DNRater BIN Estimator (External Valuation)</div>
+                            <div style="font-size:11.5px; margin-top:2px;">
+                                <span id="inspect-dnrater-bin-value" style="font-weight:700; color:var(--dh-emerald-600);">-</span>
+                                <span id="inspect-dnrater-bin-meta" style="color:var(--dh-text-muted);"></span>
+                            </div>
+                            <div id="inspect-dnrater-bin-error" style="font-size:11.5px; color:#dc2626; margin-top:4px;"></div>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <button type="button" id="btn-inspect-apply-dnrater" class="dh-btn dh-btn-sm dh-btn-dark" style="display:none;" onclick="applyDnraterToBuyNow()">Apply &amp; Calibrate Matrix</button>
+                            <button type="button" id="btn-inspect-manual-dnrater" class="dh-btn dh-btn-sm dh-btn-outline" onclick="saveManualBinEstimateFromModal()">Save Manual Estimate</button>
+                            <button type="button" id="btn-inspect-bin-estimate" class="dh-btn dh-btn-sm dh-btn-dark" onclick="runDnraterBinEstimateFromModal()">Estimate BIN (DNRater API)</button>
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                        <input type="number" min="1" step="0.01" id="inspect-dnrater-manual-input" aria-label="Manual BIN estimate (USD)" class="dh-input" style="width:180px;" placeholder="Manual estimate ($)" oninput="window._dhRenderMpPricePreview && window._dhRenderMpPricePreview()">
+                        <span style="font-size:10.5px; color:var(--dh-text-muted);">Manual = 0 coins, all TLDs - saved to portfolio.db immediately</span>
+                    </div>
+                    <div style="font-size:10.5px; color:var(--dh-text-muted); margin-top:8px;">DNRater API: on-click only · 30 coins / $0.50 x402 · .com/.ai/.net/.org/.xyz/.io · auto-saved in DB</div>
+                </div>
+
+                <div class="dh-grid-3" style="gap:12px; margin-top:12px;">
+                    <div>
+                        <label for="inspect-status-select" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Domain Status</label>
+                        <select id="inspect-status-select" aria-label="Domain status" class="dh-select" style="width:100%;" onchange="onInspectStatusChange()">
+                            <option value="Actif">Active (Listed)</option>
+                            <option value="Vendu">Sold (Cascade Delist)</option>
+                            <option value="Expiré">Expired</option>
+                        </select>
+                    </div>
+                    <div>
+                        <span style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Sales Page HTTPS (Active)</span>
+                        <div id="inspect-sales-lander-display" class="dh-input" style="width:100%; font-weight:700; background:var(--dh-bg-subtle);">-</div>
+                        <button type="button" id="inspect-lander-test-btn" class="dh-btn dh-btn-sm dh-btn-dark" style="width:100%; margin-top:6px; font-size:11.5px; padding:5px 10px;" onclick="testSalesLanderFromModal()">Test the Redirect</button>
+                        <div id="inspect-lander-test-result" style="font-size:11.5px; margin-top:6px; line-height:1.5;"></div>
+                        <div style="font-size:10.5px; color:var(--dh-text-muted); margin-top:6px;">To modify: Actions modal, tab 3 "Sales Lander HTTPS"</div>
+                    </div>
+                    <div>
+                        <label for="inspect-expiration-date" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Expiration Date</label>
+                        <input type="text" id="inspect-expiration-date" aria-label="Expiration date (YYYY-MM-DD)" class="dh-input" style="width:100%;" placeholder="YYYY-MM-DD" readonly>
+                        <span id="inspect-expiry-days" style="font-size:11.5px; font-weight:700;"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- BLOCK B2 : LIFECYCLE DECISION (DROP / RENEW / REVIEW) -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;">
+                <div style="font-size:14px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">Lifecycle Decision (Drop / Renew / Review)</div>
+                <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:10px;">Applied immediately to portfolio.db (jev_decision column).</div>
+                <select id="inspect-decision-select" aria-label="AI renewal decision" class="dh-select" style="min-width:220px;" onchange="applyDecisionFromModal()">
+                    <option value="RENEW">RENEW - Renew</option>
+                    <option value="REVIEW">REVIEW - To Be Re-evaluated</option>
+                    <option value="DROP">DROP - Let Go</option>
+                </select>
+            </div>
+
+            <!-- BLOCK B3 : RECEIVED OFFERS -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;">
+                <div style="font-size:14px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">Received Offers</div>
+                <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:10px;">Amount, source and details of each offer received on this domain.</div>
+                <div id="inspect-offers-list" style="margin-bottom:12px;">
+                    <span style="font-size:12px; color:var(--dh-text-muted);">No offers recorded.</span>
+                </div>
+                <div class="dh-grid-inline-form">
+                    <div>
+                        <label for="inspect-offer-amount" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Amount ($)</label>
+                        <input id="inspect-offer-amount" aria-label="Offer amount in US dollars" type="number" min="1" step="1" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-offer-source" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Source (email / marketplace)</label>
+                        <input id="inspect-offer-source" aria-label="Offer source" type="text" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-offer-note" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Details</label>
+                        <input id="inspect-offer-note" aria-label="Offer note" type="text" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="addOfferFromModal()">Add</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- BLOCK B4 : ANNUAL RENEWAL COSTS -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;">
+                <div style="font-size:14px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">Annual Renewal Costs</div>
+                <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:10px;">Renewal price per year (synced from the registrar).</div>
+                <div id="inspect-renewal-years" style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:6px;"></div>
+                <div id="inspect-renewal-total" style="font-size:12.5px; font-weight:700;"></div>
+                <input type="hidden" id="inspect-renewal-edit-year" value="">
+                <div class="dh-grid-renewal-form" style="margin-top:10px; border-top:1px solid var(--dh-border); padding-top:10px;">
+                    <div>
+                        <label for="inspect-renewal-year" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Year</label>
+                        <input id="inspect-renewal-year" aria-label="Renewal year number" type="number" min="1" step="1" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-renewal-cost" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Price ($)</label>
+                        <input id="inspect-renewal-cost" aria-label="Renewal cost in US dollars" type="number" min="0" step="0.01" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-renewal-note" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Note</label>
+                        <input id="inspect-renewal-note" aria-label="Renewal note" type="text" class="dh-input" style="width:100%;" placeholder="e.g. estimate, invoice...">
+                    </div>
+                    <div>
+                        <button type="button" id="inspect-renewal-submit-btn" class="dh-btn dh-btn-sm dh-btn-dark" onclick="addRenewalYearFromModal()">Add</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- BLOCK B5 : DOMAIN SALE (delisting cascade, hidden by default) -->
+            <div id="inspect-sale-panel" style="border:1px solid #fca5a5; border-radius:12px; padding:16px; margin-bottom:18px; display:none; background:#fef2f2;">
+                <div style="font-size:14px; font-weight:700; color:#b91c1c; margin-bottom:4px;">Domain Sale</div>
+                <div style="font-size:11.5px; color:#b91c1c; margin-bottom:10px;">Saving with the "Sold" status triggers the automatic delisting cascade (6 marketplaces + PurelyMail). This action is irreversible.</div>
+                <div class="dh-grid-2" style="gap:12px;">
+                    <div>
+                        <label for="inspect-sale-price" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Sale Price ($) *</label>
+                        <input id="inspect-sale-price" aria-label="Sale price in US dollars" type="number" min="1" step="1" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-sale-date" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Sale Date</label>
+                        <input id="inspect-sale-date" aria-label="Sale date (YYYY-MM-DD)" type="text" placeholder="YYYY-MM-DD" class="dh-input" style="width:100%;">
+                    </div>
+                    <div>
+                        <label for="inspect-sale-channel" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Channel</label>
+                        <select id="inspect-sale-channel" aria-label="Sale channel" class="dh-select" style="width:100%;">
+                            <option value="Outbound">Outbound</option>
+                            <option value="Inbound">Inbound</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="inspect-sale-marketplace" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Marketplace</label>
+                        <select id="inspect-sale-marketplace" aria-label="Sale marketplace" class="dh-select" style="width:100%;">
+                            <option value="Sedo">Sedo</option>
+                            <option value="Afternic">Afternic</option>
+                            <option value="Atom">Atom</option>
+                            <option value="Spaceship">Spaceship</option>
+                            <option value="Dynadot">Dynadot</option>
+                            <option value="Direct">Direct</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="inspect-sale-closing" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Closing</label>
+                        <select id="inspect-sale-closing" aria-label="Closing method" class="dh-select" style="width:100%;">
+                            <option value="Escrow.com">Escrow.com</option>
+                            <option value="Dan Escrow">Dan Escrow</option>
+                            <option value="Wire">Wire</option>
+                            <option value="Direct">Direct</option>
+                            <option value="Autre">Other</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="inspect-sale-buyer" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Buyer Info</label>
+                        <input id="inspect-sale-buyer" aria-label="Buyer" type="text" class="dh-input" style="width:100%;">
+                    </div>
+                    <div style="grid-column:1 / -1;">
+                        <label for="inspect-sale-notes" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Notes</label>
+                        <input id="inspect-sale-notes" aria-label="Sale notes" type="text" class="dh-input" style="width:100%;">
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION B2 : DOMAIN IDENTITY, ORGANIZATION & NOTES -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;">
+                <div style="margin-bottom:12px;">
+                    <div style="font-size:14px; font-weight:700; color:var(--dh-text-main);">
+                        Domain Identity, Organization &amp; Notes
+                    </div>
+                    <div style="font-size:12px; color:var(--dh-text-secondary);">
+                        Display capitalization (case only - the domain_name in portfolio.db is never modified), folder, category and investor notes.
+                    </div>
+                </div>
+                <div class="dh-grid-3" style="gap:12px;">
+                    <div>
+                        <label for="inspect-display-name" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Display Capitalization</label>
+                        <input type="text" id="inspect-display-name" class="dh-input" style="width:100%;" placeholder="e.g. MyBrand.com" maxlength="255">
+                    </div>
+                    <div>
+                        <label for="inspect-folder" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Folder / Collection</label>
+                        <input type="text" id="inspect-folder" class="dh-input" style="width:100%;" placeholder="e.g. AI Gems, Core .com" maxlength="100">
+                    </div>
+                    <div>
+                        <label for="inspect-category" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Category</label>
+                        <input type="text" id="inspect-category" class="dh-input" style="width:100%;" placeholder="e.g. Brandable, Tech / AI" maxlength="100">
+                    </div>
+                </div>
+                <div style="margin-top:12px;">
+                    <label for="inspect-notes" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Investor Notes</label>
+                    <textarea id="inspect-notes" rows="2" class="dh-input" style="width:100%; resize:vertical;" placeholder="Free-form investor notes (strategy, leads, context)"></textarea>
+                </div>
+            </div>
+
+            <!-- ALN-1: live progress of the background marketplace alignment
+                 (rendered by _dhRenderAlignProgress from the real job state) -->
+            <div id="inspect-align-progress" style="display:none; border:1px solid var(--dh-border); border-radius:12px; padding:16px; margin-bottom:18px;"></div>
+
+            <!-- SECTION D : PRICE HISTORY (domain_price_history) -->
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                    <span style="font-size:13.5px; font-weight:700; color:var(--dh-text-main);">Price History (domain_price_history)</span>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="loadDomainPriceHistory()">Load Price History</button>
+                </div>
+                <div id="inspect-price-history-box" style="font-size:12.5px; color:var(--dh-text-secondary); max-height:200px; overflow-y:auto; background:var(--dh-bg-subtle); padding:10px; border-radius:8px;">
+                    Click "Load Price History" to see the audit trail of the 4 prices (min offer, floor, buy now, target).
+                </div>
+            </div>
+        </div>
+
+        <div class="dh-modal-footer">
+            <button type="button" class="dh-btn dh-btn-outline" id="inspect-delete-domain-btn" style="margin-right:auto; color:#be123c; border-color:#fecdd3;" title="Removes the domain from portfolio.db and automatically delists it from all 6 marketplaces + PurelyMail" onclick="deleteDomainFromInspectModal()">Delete &amp; Cascade Delist</button>
+            <button type="button" class="dh-btn dh-btn-outline" onclick="closeDhModal('modal-domain-inspect')">Cancel</button>
+            <button type="button" class="dh-btn dh-btn-outline" id="inspect-save-align-btn" onclick="saveDomainCalibrationAndAlign5()">Save &amp; Align 6 Marketplaces</button>
+            <button type="button" class="dh-btn dh-btn-dark" onclick="saveDomainCalibrationToDb(false)">Save to portfolio.db</button>
+        </div>
+    </div>
+</div>
+
+<!-- =========================================================================
+     MODAL 2 : QUICK ACTIONS, DNS MANAGEMENT ON ACTIVE NS, OMNI-LIST & CHECKOUT
+     ========================================================================= -->
+<div class="dh-modal-backdrop" id="modal-domain-actions">
+    <div class="dh-modal" role="dialog" aria-modal="true" style="max-width: 780px;">
+        <div class="dh-modal-header">
+            <div style="display:flex; align-items:center; gap:10px;">
+                <svg width="20" height="20" style="color:var(--dh-blue-600);"><use href="#icon-automations"></use></svg>
+                <span class="dh-modal-title" id="actions-modal-domain-title">Domain Actions</span>
+                <span class="dh-badge dh-badge-listed" id="actions-modal-ns-target">Active NS</span>
+            </div>
+            <button type="button" class="dh-row-btn" onclick="closeDhModal('modal-domain-actions')" aria-label="Close">X</button>
+        </div>
+
+        <div class="dh-modal-body">
+            <input type="hidden" id="actions-domain-hidden">
+
+            <div class="dh-subtabs-bar" style="margin-bottom:16px;">
+                <button type="button" class="dh-subtab-btn active" onclick="switchActionModalTab('act-tab-dns', this)">1. DNS Records (on Active NS)</button>
+                <button type="button" class="dh-subtab-btn" onclick="switchActionModalTab('act-tab-omnilist', this)">2. Omni-List 6/6</button>
+                <button type="button" class="dh-subtab-btn" onclick="switchActionModalTab('act-tab-lander', this)">3. Sales Lander HTTPS</button>
+                <button type="button" class="dh-subtab-btn" onclick="switchActionModalTab('act-tab-checkout', this)">4. Direct Checkout Link</button>
+                <button type="button" class="dh-subtab-btn" onclick="switchActionModalTab('act-tab-advanced', this)">5. EPP, Lock, LTO &amp; Keywords</button>
+            </div>
+
+            <!-- TAB 1 : RECORD MANAGEMENT ON ACTIVE NS -->
+            <div id="act-tab-dns" class="dh-action-modal-pane">
+                <div style="padding:12px 14px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:12.5px; margin-bottom:14px;" id="act-dns-routing-banner">
+                    No nameserver change mode: the records added below are pushed directly to the domain's active nameservers.
+                </div>
+
+                <div class="dh-grid-dns-add" style="margin-bottom:16px;">
+                    <div>
+                        <label for="dns-add-type" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:3px;">Type</label>
+                        <select id="dns-add-type" aria-label="DNS record type" class="dh-select" style="width:100%;">
+                            <option value="TXT">TXT</option>
+                            <option value="A">A</option>
+                            <option value="CNAME">CNAME</option>
+                            <option value="MX">MX</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="dns-add-host" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:3px;">Host (@ or subdomain)</label>
+                        <input type="text" id="dns-add-host" aria-label="DNS record host" class="dh-input" style="width:100%;" value="@">
+                    </div>
+                    <div>
+                        <label for="dns-add-value" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:3px;">Value / Content</label>
+                        <input type="text" id="dns-add-value" aria-label="DNS record value" class="dh-input" style="width:100%;" placeholder="DNS record value...">
+                    </div>
+                    <div>
+                        <label for="dns-add-ttl" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:3px;">TTL (s)</label>
+                        <input type="number" id="dns-add-ttl" aria-label="DNS record TTL in seconds" class="dh-input" style="width:100%;" value="300">
+                    </div>
+                    <button type="button" class="dh-btn dh-btn-dark" onclick="pushDnsRecordOnActiveNs()">
+                        <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                        <span>Add</span>
+                    </button>
+                </div>
+
+                <div id="act-dns-truth-banner" style="margin-bottom:10px;"></div>
+
+                <div id="act-catchall-control" style="display:flex; align-items:center; justify-content:space-between; gap:10px; background:var(--dh-bg-subtle, #f8fafc); border:1px solid var(--dh-border); border-radius:8px; padding:10px 12px; margin-bottom:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:9px;">
+                        <svg width="16" height="16"><use href="#icon-globe"></use></svg>
+                        <div>
+                            <div style="font-size:13px; font-weight:700;">Catch-All PurelyMail</div>
+                            <div id="act-catchall-state" style="font-size:11px; color:var(--dh-text-muted);">Status...</div>
+                        </div>
+                    </div>
+                    <label style="display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                        <input type="checkbox" id="act-catchall-toggle" onchange="toggleCatchallFromActions()"> Active
+                    </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+                    <span style="font-size:13px; font-weight:700;">Active records in the DNS zone</span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="push5MarketplaceTxtOnActiveNs()">Push Verification TXTs (.env)</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="pushPurelymailRecordsOnActiveNs()">Push the 7 PurelyMail Records (.env)</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="loadLiveDnsZoneForModal()">Refresh Zone</button>
+                    </div>
+                </div>
+
+                <div class="dh-table-wrap" style="max-height:240px; overflow-y:auto; border:1px solid var(--dh-border); border-radius:8px;">
+                    <table class="dh-table">
+                        <thead>
+                            <tr>
+                                <th>Type</th>
+                                <th>Host</th>
+                                <th>Value</th>
+                                <th style="text-align:right;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="act-dns-records-tbody">
+                            <tr>
+                                <td colspan="4" style="text-align:center; padding:18px; color:var(--dh-text-muted);">Click "Refresh Zone" to read the live records.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 2 : OMNI-LIST 6 MARKETPLACES -->
+            <div id="act-tab-omnilist" class="dh-action-modal-pane" style="display:none;">
+                <p style="font-size:13px; color:var(--dh-text-secondary); margin-bottom:14px;">
+                    Propagates the calibrated price from <code>portfolio.db</code> across the 6 marketplaces and injects the <code>TXT</code> verification records configured in <code>.env</code> onto the domain's active nameservers without overwriting its NS.
+                </p>
+                <div class="dh-grid-6" style="gap:10px; margin-bottom:16px;">
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="afternic" checked> Afternic
+                    </label>
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="spaceship" checked> SellerHub
+                    </label>
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="atom" checked> Atom
+                    </label>
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="sedo" checked> Sedo
+                    </label>
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="dynadot" checked> Dynadot
+                    </label>
+                    <label style="border:1px solid var(--dh-border); border-radius:8px; padding:10px; text-align:center; font-weight:600; font-size:12.5px;">
+                        <input type="checkbox" class="omni-mp-cb" value="unstoppable" checked> Unstoppable
+                    </label>
+                </div>
+                <button type="button" class="dh-btn dh-btn-emerald" onclick="executeOmniListFromModal()">
+                    <svg width="15" height="15"><use href="#icon-send"></use></svg>
+                    <span>Run Omni-List on the Selected Marketplaces</span>
+                </button>
+                <div id="act-omnilist-result" style="margin-top:14px; font-size:12.5px;"></div>
+            </div>
+
+            <!-- TAB 3 : SALES PAGE HTTPS SWITCHER -->
+            <div id="act-tab-lander" class="dh-action-modal-pane" style="display:none;">
+                <p style="font-size:13px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                    Choose the HTTPS Sales Page delivery mode: keep your registrar nameservers (301 Redirect / DNS A-Records, Catch-All stays active) or opt in to Marketplace NS Takeover (Catch-All OFF).
+                </p>
+                <div id="act-lander-active-mode-banner" style="display:none; margin-bottom:12px; padding:10px 12px; border-radius:8px; border:1px solid var(--dh-border, #e2e8f0); background:var(--dh-bg-subtle, #f8fafc); font-size:12px; line-height:1.55;"></div>
+                <div id="act-lander-cf-warning" role="alert" style="display:none; margin-bottom:12px; padding:10px 12px; border-radius:8px; border:1px solid #dc2626; background:#fef2f2; font-size:12.5px; line-height:1.55;"></div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <select id="act-lander-select" aria-label="Sales page (lander)" class="dh-select" style="min-width:240px;" onchange="window._updateSpaceshipRedirectHint(document.getElementById('actions-domain-hidden').value); window._updateLanderV2Feedback(document.getElementById('actions-domain-hidden').value)">
+                        <option value="spaceship">Spaceship SellerHub (Live with SSL)</option>
+                        <option value="atom">Atom HTTPS Lander (301 SSL)</option>
+                        <option value="afternic">Afternic Lander (301 SSL)</option>
+                        <option value="sedo">Sedo Offer Page (via SEDO_PARTNER_ID)</option>
+                        <option value="dynadot">Dynadot Marketplace</option>
+                        <option value="unstoppable">Unstoppable Marketplace (Listing Page / 301 SSL)</option>
+                        <option value="sovereign">Sovereign Lander (VPS, White-Label)</option>
+                        <option value="none">No Sales Page (Remove A/CNAME)</option>
+                    </select>
+                    <button type="button" id="act-lander-apply-btn" class="dh-btn dh-btn-dark" onclick="executeSwitchLanderFromModal()">Apply the Sales Page</button>
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="window.previewSovereignLanderFromModal()" title="Open the white-label sales page preview for this domain">
+                        <svg width="13" height="13"><use href="#icon-eye"></use></svg>
+                        <span>Preview Lander Page</span>
+                    </button>
+                </div>
+                <label for="act-lander-ns-takeover" style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; margin-top:10px; border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; font-size:12px; line-height:1.5; cursor:pointer;">
+                    <input type="checkbox" id="act-lander-ns-takeover" style="margin-top:2px;" onchange="window._updateLanderV2Feedback(document.getElementById('actions-domain-hidden').value)">
+                    <span>
+                        <b>NS Takeover (explicit opt-in)</b> : replace the nameservers with the marketplace nameservers (<code>strategy: ns_takeover</code> + <code>allow_ns_change: true</code>). The full HTTPS sales page is then served by the marketplace, but the DNS zone is replaced - the PurelyMail catch-all and the marketplace TXT records are suspended on this domain until you return to the original NS.
+                    </span>
+                </label>
+                <div id="act-lander-ns-takeover-note" style="display:none; margin:6px 0 0 26px; font-size:11.5px; line-height:1.5; color:var(--dh-text-muted);"></div>
+                <div id="act-lander-ns-takeover-warning" role="alert" style="display:none; margin-top:10px; padding:10px 12px; border-radius:8px; border:1px solid #d97706; background:#fffbeb; color:#92400e; font-size:12px; line-height:1.6;"></div>
+                <div id="act-spaceship-redirect-hint" style="display:none; margin-top:12px; padding:10px 12px; border-radius:8px; font-size:12px; line-height:1.6;"></div>
+                <div id="act-lander-v2-feedback" style="margin-top:14px; font-size:12.5px;"></div>
+                <div id="act-lander-result" style="margin-top:14px; font-size:12.5px;"></div>
+            </div>
+
+            <!-- TAB 4 : DIRECT PAYMENT LINK GENERATOR (CHECKOUT LINK) -->
+            <div id="act-tab-checkout" class="dh-action-modal-pane" style="display:none;">
+                <p style="font-size:13px; color:var(--dh-text-secondary); margin-bottom:14px;">
+                    Generates a direct Buy Now payment link via Spaceship SellerHub as well as the Sedo offer link (dynamically using <code>SEDO_PARTNER_ID</code> from your <code>.env</code>).
+                </p>
+                <button type="button" class="dh-btn dh-btn-dark" onclick="generateDomainCheckoutLink()">
+                    <svg width="14" height="14"><use href="#icon-dollar"></use></svg>
+                    <span>Generate the Direct Payment Links</span>
+                </button>
+                <div id="act-checkout-links-box" style="margin-top:14px; display:none; padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                    <div style="margin-bottom:10px;">
+                        <div style="font-size:11.5px; font-weight:700; color:var(--dh-text-muted);">SellerHub Checkout Link :</div>
+                        <div style="display:flex; gap:8px; margin-top:4px;">
+                            <input type="text" id="checkout-sellerhub-url" aria-label="SellerHub checkout link" class="dh-input" style="flex:1;" readonly>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="copyInputToClipboard('checkout-sellerhub-url')">Copy</button>
+                        </div>
+                    </div>
+                    <div>
+                        <div style="font-size:11.5px; font-weight:700; color:var(--dh-text-muted);">Sedo Direct Offer Link (SEDO_PARTNER_ID) :</div>
+                        <div style="display:flex; gap:8px; margin-top:4px;">
+                            <input type="text" id="checkout-sedo-url" aria-label="Sedo offer link" class="dh-input" style="flex:1;" readonly>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="copyInputToClipboard('checkout-sedo-url')">Copy</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 5 : REGISTRAR SECURITY (LOCK / AUTO-RENEW), EPP CODE & ADVANCED MONETIZATION (LTO / SEDO / ATOM) -->
+            <div id="act-tab-advanced" class="dh-action-modal-pane" style="display:none;">
+                <div class="dh-grid-2" style="margin-bottom:14px;">
+                    <!-- Block A : Transfer Lock & Auto-Renew -->
+                    <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:13px; font-weight:700; color:var(--dh-text-main); margin-bottom:8px;">
+                            1. Registrar Security (Lock &amp; Auto-Renew)
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+                            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                                <input type="checkbox" id="adv-transfer-locked-cb" checked>
+                                <span>Transfer Lock Active (Lock Against Transfer)</span>
+                            </label>
+                            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                                <input type="checkbox" id="adv-auto-renew-cb" checked>
+                                <span>Auto-Renew Active at the Registrar</span>
+                            </label>
+                        </div>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="saveDomainRegistrarSecurity()">
+                            Apply via the Registrar API
+                        </button>
+                    </div>
+
+                    <!-- Block B : EPP Code Extraction & Afternic Sale Closing -->
+                    <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:13px; font-weight:700; color:var(--dh-text-main); margin-bottom:8px;">
+                            2. EPP / Auth Code &amp; Post-Sale Transfer
+                        </div>
+                        <label style="display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:8px; cursor:pointer;">
+                            <input type="checkbox" id="adv-epp-unlock-cb" checked>
+                            <span>Unlock the domain before extracting the EPP</span>
+                        </label>
+                        <input type="text" id="adv-afternic-tx-id" aria-label="Afternic Transaction ID" class="dh-input" style="width:100%; margin-bottom:8px;" placeholder="Optional: Afternic Transaction ID">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="fetchDomainEppAuthCode()">
+                            Extract the EPP Code (and push if Afternic Tx)
+                        </button>
+                        <div id="adv-epp-code-box" style="display:none; margin-top:10px;">
+                            <div style="display:flex; gap:6px;">
+                                <input type="text" id="adv-epp-code-input" aria-label="EPP transfer code" class="dh-input" style="flex:1; font-family:monospace;" readonly>
+                                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="copyInputToClipboard('adv-epp-code-input')">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Block C : Lease-to-Own (LTO), Sedo Parking Keywords & Atom Promotions -->
+                <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px;">
+                    <div style="font-size:13px; font-weight:700; color:var(--dh-text-main); margin-bottom:10px;">
+                        3. Lease-to-Own (LTO), Sedo Parking Keywords &amp; Atom Promotions
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:10px; align-items:end; margin-bottom:12px;">
+                        <div>
+                            <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; margin-bottom:6px; cursor:pointer;">
+                                <input type="checkbox" id="adv-lto-enabled-cb" checked>
+                                <span>Enable Lease-to-Own</span>
+                            </label>
+                            <select id="adv-lto-months" aria-label="Lease-to-own duration in months" class="dh-select" style="width:100%;">
+                                <option value="12">LTO: up to 12 months</option>
+                                <option value="24" selected>LTO: up to 24 months</option>
+                                <option value="36">LTO: up to 36 months</option>
+                                <option value="48">LTO: up to 48 months (Afternic)</option>
+                                <option value="60">LTO: up to 60 months (Afternic)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="adv-sedo-keyword" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Sedo Master Keyword</label>
+                            <input type="text" id="adv-sedo-keyword" aria-label="Sedo master keyword" class="dh-input" style="width:100%;" placeholder="e.g. fintech, cloud ai">
+                        </div>
+                        <div>
+                            <label for="adv-atom-category" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Atom Primary Category</label>
+                            <input type="text" id="adv-atom-category" aria-label="Atom category" class="dh-input" style="width:100%;" placeholder="e.g. Tech, Finance">
+                        </div>
+                        <div>
+                            <label for="adv-atom-discount" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Atom Promo Discount (%)</label>
+                            <input type="number" id="adv-atom-discount" aria-label="Atom discount percentage" class="dh-input" style="width:100%;" min="0" max="80" placeholder="e.g. 15">
+                        </div>
+                    </div>
+                    <button type="button" class="dh-btn dh-btn-emerald" onclick="applyAdvancedMarketplaceOptions()">
+                        <svg width="14" height="14"><use href="#icon-send"></use></svg>
+                        <span>Apply LTO, Sedo Keywords &amp; Atom Options</span>
+                    </button>
+                    <div id="adv-marketplace-result" style="margin-top:10px; font-size:12px; color:var(--dh-text-secondary);"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="dh-modal-footer">
+            <button type="button" class="dh-btn dh-btn-outline" onclick="closeDhModal('modal-domain-actions')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- =========================================================================
+     MODAL 3 : ADD / IMPORT A NEW DOMAIN INTO PORTFOLIO.DB + RDAP
+     ========================================================================= -->
+<div class="dh-modal-backdrop" id="modal-add-domain">
+    <div class="dh-modal" role="dialog" aria-modal="true" style="max-width: 820px;">
+        <div class="dh-modal-header">
+            <div style="display:flex; align-items:center; gap:10px;">
+                <svg width="20" height="20" style="color:var(--dh-emerald-600);"><use href="#icon-plus"></use></svg>
+                <span class="dh-modal-title">Add a Domain - 3-Step Assistant</span>
+            </div>
+            <button type="button" class="dh-row-btn" onclick="closeDhModal('modal-add-domain')" aria-label="Close">X</button>
+        </div>
+
+        <div class="dh-modal-body">
+            <!-- ============ ONBOARDING IN PROGRESS (perceptible background-work feedback) ============ -->
+            <div id="onboarding-working" style="display:none; border:1.5px solid var(--dh-emerald-600, #059669); background:rgba(5,150,105,0.07); border-radius:10px; padding:14px 16px; margin-bottom:14px; align-items:center; gap:14px;">
+                <div id="onboarding-working-spinner" style="width:34px; height:34px; min-width:34px; border-radius:50%; border:3.5px solid rgba(5,150,105,0.2); border-top-color:var(--dh-emerald-600, #059669); animation:dh-onboard-spin 0.9s linear infinite;"></div>
+                <div style="flex:1;">
+                    <div style="font-size:13.5px; font-weight:700; color:#047857;">&#9881;&#65039; CRM is working in the background &mdash; operation in progress, nothing is blocked</div>
+                    <div id="onboarding-working-detail" style="font-size:12px; color:var(--dh-text-secondary); margin-top:3px;">Adding domain, pushing verification TXTs and listing on marketplaces &mdash; this operation can take 1 to 3 minutes.</div>
+                    <div style="font-size:11.5px; color:var(--dh-text-muted); margin-top:5px;"><b id="onboarding-working-elapsed" style="color:var(--dh-emerald-600, #059669); font-size:12.5px;">0s</b> elapsed &mdash; please do not close this window, the CRM will confirm the result right here.</div>
+                </div>
+            </div>
+            <style>
+                @keyframes dh-onboard-spin { to { transform: rotate(360deg); } }
+            </style>
+            <!-- ============ IMPORT CENTER SUBTABS (Phase 3B-1) ============ -->
+            <style>
+                #add-mode-tabs .dh-subtab { font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; border:1px solid var(--dh-border); background:transparent; color:var(--dh-text-muted); cursor:pointer; }
+                #add-mode-tabs .dh-subtab.active { background:var(--dh-emerald-600); border-color:var(--dh-emerald-600); color:#fff; }
+                #add-mode-tabs .dh-subtab:hover:not(.active) { background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-main); }
+            </style>
+            <div class="dh-subtabs-bar" id="add-mode-tabs" style="display:flex; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--dh-border); padding-bottom:10px; margin-bottom:14px;">
+                <button type="button" class="dh-subtab active" data-add-mode="single" onclick="switchAddModalMode('single')">1. Single Wizard</button>
+                <button type="button" class="dh-subtab" data-add-mode="paste" onclick="switchAddModalMode('paste')">2. Direct Paste (500)</button>
+                <button type="button" class="dh-subtab" data-add-mode="csv" onclick="switchAddModalMode('csv')">3. CSV / TSV Upload</button>
+                <button type="button" class="dh-subtab" data-add-mode="discover" onclick="switchAddModalMode('discover')">4. Discover Untracked</button>
+            </div>
+
+            <div id="add-mode-single">
+                <div style="display:flex; gap:6px; padding-bottom:10px;">
+                    <span id="add-step-badge-1" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:10px; background:var(--dh-emerald-600); color:#fff;">1. Detection</span>
+                    <span id="add-step-badge-2" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:10px; background:var(--dh-border, #e2e8f0); color:var(--dh-text-muted);">2. Listing + Sales Page</span>
+                    <span id="add-step-badge-3" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:10px; background:var(--dh-border, #e2e8f0); color:var(--dh-text-muted);">3. Result</span>
+                </div>
+
+            <!-- ============ STEP 1 : DETECTION ============ -->
+            <div id="add-step-1">
+                <div style="display:flex; gap:8px; align-items:end; margin-bottom:12px;">
+                    <div style="flex:1;">
+                        <label for="add-domain-name" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Domain Name</label>
+                        <input type="text" id="add-domain-name" aria-label="Domain name" class="dh-input" style="width:100%;" placeholder="e.g. example.com">
+                    </div>
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="detectNewDomainRdap()">Auto-detect</button>
+                </div>
+
+                <div id="add-domain-detected" style="display:none; background:var(--dh-bg-subtle, #f8fafc); border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12px; line-height:1.7;">
+                    <div><b>Registrar :</b> <span id="add-det-registrar">-</span> <span id="add-det-api-badge"></span></div>
+                    <div><b>Expiration :</b> <span id="add-det-expiry">-</span> | <b>Renewal :</b> <span id="add-det-renewal">-</span> $</div>
+                    <div><b>Current Nameservers :</b> <span id="add-det-ns">-</span> <span id="add-det-cf-badge"></span></div>
+                </div>
+
+                <div id="add-cf-warning" style="display:none; background:rgba(220,38,38,.12); border:1px solid #dc2626; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12px;">
+                    <b style="color:#f87171;">Nameservers managed by a third party (Cloudflare zone)</b> : the Sales Page and nameserver changes are not applied on this domain (its NS are never touched). Only the marketplace listing (TXT records pushed via the active nameservers API) will be performed.
+                </div>
+
+                <div class="dh-grid-2" style="gap:12px; margin-bottom:12px;">
+                    <div>
+                        <label for="add-domain-registrar" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Registrar</label>
+                        <input type="text" id="add-domain-registrar" aria-label="Registrar" class="dh-input" style="width:100%;" placeholder="Detected via RDAP or type in...">
+                    </div>
+                    <div>
+                        <label for="add-domain-expiry" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Expiration Date</label>
+                        <input type="text" id="add-domain-expiry" aria-label="Expiration date (YYYY-MM-DD)" class="dh-input" style="width:100%;" placeholder="YYYY-MM-DD">
+                    </div>
+                </div>
+
+                <div style="margin-bottom:12px;">
+                    <label for="add-domain-ns" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Current Nameservers (comma-separated)</label>
+                    <input type="text" id="add-domain-ns" aria-label="Current nameservers" class="dh-input" style="width:100%;" placeholder="Detected automatically...">
+                </div>
+
+                <div class="dh-grid-4" style="margin-bottom:6px;">
+                    <div>
+                        <label for="add-domain-min" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Min Offer ($)</label>
+                        <input type="number" id="add-domain-min" aria-label="Minimum offer in US dollars" class="dh-input" style="width:100%;" placeholder="auto">
+                    </div>
+                    <div>
+                        <label for="add-domain-floor" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Floor ($)</label>
+                        <input type="number" id="add-domain-floor" aria-label="Floor price in US dollars" class="dh-input" style="width:100%;" placeholder="auto">
+                    </div>
+                    <div>
+                        <label for="add-domain-bin" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-emerald-600); margin-bottom:4px;">Buy Now ($)</label>
+                        <input type="number" id="add-domain-bin" aria-label="Buy Now price in US dollars" class="dh-input" style="width:100%;" placeholder="required">
+                    </div>
+                    <div>
+                        <label for="add-domain-target" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Target ($)</label>
+                        <input type="number" id="add-domain-target" aria-label="Target price in US dollars" class="dh-input" style="width:100%;" placeholder="auto">
+                    </div>
+                </div>
+                <div style="font-size:11px; color:var(--dh-text-muted); margin-bottom:12px;">Leave Min/Floor/Target blank for auto-calibration from the Buy Now (Min &lt;= Floor &lt;= Target &lt;= BIN invariant guaranteed).</div>
+            </div>
+
+            <!-- ============ STEP 2 : LISTING + SALES PAGE ============ -->
+            <div id="add-step-2" style="display:none;">
+                <div style="margin-bottom:14px;">
+                    <div style="font-size:12px; font-weight:700; color:var(--dh-text-muted); margin-bottom:6px;">List on these marketplaces</div>
+                    <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; font-weight:600;">
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" class="add-mp-check" value="afternic" checked> Afternic</label>
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" class="add-mp-check" value="sedo" checked> Sedo</label>
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" class="add-mp-check" value="atom" checked> Atom</label>
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" class="add-mp-check" value="dynadot" checked> Dynadot</label>
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" class="add-mp-check" value="spaceship" checked> Spaceship</label>
+                        <label style="display:flex; gap:5px; align-items:center; cursor:pointer;" title="The domain must already exist in your Unstoppable Domains account (import via the UD dashboard)"><input type="checkbox" class="add-mp-check" value="unstoppable" checked> Unstoppable</label>
+                    </div>
+                </div>
+
+                <div style="margin-bottom:14px;">
+                    <div style="font-size:12px; font-weight:700; color:var(--dh-text-muted); margin-bottom:6px;">Sales Page Strategy</div>
+                    <div id="add-strategy-rec" style="font-size:11.5px; color:var(--dh-emerald-600); font-weight:700; margin-bottom:8px;"></div>
+
+                    <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; margin-bottom:7px; cursor:pointer; font-size:12.5px;">
+                        <input type="radio" name="add-ns-strategy" value="keep" style="margin-top:2px;">
+                        <span><b>Keep the current nameservers + Sales Page</b> (native 301 / live page)<br>
+                        <span style="color:var(--dh-text-muted); font-size:11.5px;">Recommended when the registrar API is connected: the DNS zone stays intact (PurelyMail catch-all + the 6 marketplaces TXT keep working).</span></span>
+                    </label>
+                    <div id="add-lander-row" style="display:none; margin:0 0 7px 26px;">
+                        <select id="add-lander-select" aria-label="Sales page (lander)" class="dh-input" style="width:280px;">
+                            <option value="afternic">Afternic (GoDaddy)</option>
+                            <option value="atom">Atom</option>
+                            <option value="sedo">Sedo</option>
+                            <option value="unstoppable">Unstoppable Marketplace (Listing Page / 301 SSL)</option>
+                        </select>
+                    </div>
+
+                    <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; margin-bottom:7px; cursor:pointer; font-size:12.5px;">
+                        <input type="radio" name="add-ns-strategy" value="afternic_ns" style="margin-top:2px;">
+                        <span><b>Afternic Nameservers</b> — ns1/ns2.afternic.com <span style="color:var(--dh-emerald-600); font-weight:700;">(15% commission instead of 25%)</span><br>
+                        <span style="color:var(--dh-text-muted); font-size:11.5px;">The domain directly shows the Afternic sales page over HTTPS (4 lander types to choose from in your Afternic account).<br><b style="color:#f59e0b;">Warning:</b> the DNS zone is replaced - catch-all and the other marketplaces TXT are suspended on this domain until you return to the original NS.</span></span>
+                    </label>
+                    <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; margin-bottom:7px; cursor:pointer; font-size:12.5px;">
+                        <input type="radio" name="add-ns-strategy" value="sedo_ns" style="margin-top:2px;">
+                        <span><b>Sedo Parking Nameservers</b> — ns1/ns2.sedoparking.com<br>
+                        <span style="color:var(--dh-text-muted); font-size:11.5px;">Sedo parking page (ads + for-sale banner).<br><b style="color:#f59e0b;">Warning:</b> same zone replacement as above.</span></span>
+                    </label>
+                    <label style="display:flex; gap:8px; align-items:flex-start; padding:9px 10px; border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; margin-bottom:7px; cursor:pointer; font-size:12.5px;">
+                        <input type="radio" name="add-ns-strategy" value="manual" style="margin-top:2px;">
+                        <span><b>Manual: I change the settings in my registrar console</b><br>
+                        <span style="color:var(--dh-text-muted); font-size:11.5px;">Use when the registrar API is not connected: the CRM gives you the exact value to paste (301 or nameservers), you make the change once, then you click "Verify" here.</span></span>
+                    </label>
+                </div>
+
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                    <input type="checkbox" id="add-domain-ns-locked">
+                    <span>Lock the current nameservers (forbids any later automatic NS switch on this domain)</span>
+                </label>
+
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer; margin-top:8px;">
+                    <input type="checkbox" id="add-domain-catchall" checked>
+                    <span>Enable the PurelyMail Catch-All (receiving @domain emails)<br>
+                    <span style="color:var(--dh-text-muted); font-size:11px; font-weight:400;">Disable if the domain already has its own email configuration, or if the DNS zone is managed by a third party (e.g. Atom premium) or Cloudflare.</span></span>
+                </label>
+            </div>
+
+            <!-- ============ STEP 3 : RESULT ============ -->
+            <div id="add-step-3" style="display:none;">
+                <div id="add-result-domain" style="font-size:13px; font-weight:700; margin-bottom:10px;"></div>
+                <div id="add-result-steps" style="font-size:12px; line-height:1.5; margin-bottom:12px;"></div>
+                <div id="add-result-manual" style="display:none; background:var(--dh-bg-subtle, #f8fafc); border:1px solid #f59e0b; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12px;"></div>
+                <div id="add-watch-box" style="font-size:12px; line-height:1.6; margin-bottom:12px;"></div>
+                <div id="add-result-actions" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:6px;"></div>
+            </div>
+            </div><!-- /#add-mode-single -->
+
+            <!-- ============ MODE 2 : DIRECT PASTE (500) ============ -->
+            <div id="add-mode-paste" style="display:none;">
+                <div style="margin-bottom:10px;">
+                    <label for="import-paste-text" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Domains (max 500 lines — one domain per line, prices optional: <code>domain, bin, min_offer, cost</code>)</label>
+                    <textarea id="import-paste-text" rows="7" class="dh-input" style="width:100%; resize:vertical; font-family:ui-monospace,Consolas,monospace; font-size:12px;" placeholder="domain.com or domain.com, 1995, 350, 12"></textarea>
+                </div>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer; margin-bottom:12px;">
+                    <input type="checkbox" id="import-paste-update-cb">
+                    <span>Update prices if domain already exists in portfolio.db</span>
+                </label>
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="previewDirectPasteImport()">Preview &amp; Deduplicate</button>
+                    <button type="button" class="dh-btn dh-btn-dark" id="import-paste-commit-btn" disabled onclick="commitParsedImport('paste')">Commit Paste Import</button>
+                </div>
+                <div id="import-paste-summary" style="font-size:12px; color:var(--dh-text-secondary); margin-bottom:8px;"></div>
+                <div style="max-height:260px; overflow-y:auto; border:1px solid var(--dh-border); border-radius:8px;">
+                    <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                        <thead>
+                            <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                                <th style="padding:6px 10px;">Domain</th>
+                                <th style="padding:6px 10px;">Bin</th>
+                                <th style="padding:6px 10px;">Min Offer</th>
+                                <th style="padding:6px 10px;">Cost</th>
+                                <th style="padding:6px 10px;">State</th>
+                            </tr>
+                        </thead>
+                        <tbody id="import-paste-preview-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ============ MODE 3 : CSV / TSV UPLOAD ============ -->
+            <div id="add-mode-csv" style="display:none;">
+                <div style="display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px;">
+                    <div style="flex:1; min-width:250px;">
+                        <label for="import-csv-file" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">CSV / TSV / TXT file (max 10 MB, max 500 domains)</label>
+                        <input type="file" id="import-csv-file" accept=".csv,.tsv,.txt" style="width:100%; font-size:12.5px;">
+                    </div>
+                    <div>
+                        <label for="import-csv-source" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Source hint</label>
+                        <select id="import-csv-source" class="dh-input" style="width:150px;">
+                            <option value="auto">auto</option>
+                            <option value="afternic">afternic</option>
+                            <option value="sedo">sedo</option>
+                            <option value="atom">atom</option>
+                            <option value="sudos">sudos</option>
+                            <option value="spaceship">spaceship</option>
+                            <option value="generic">generic</option>
+                        </select>
+                    </div>
+                </div>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer; margin-bottom:12px;">
+                    <input type="checkbox" id="import-csv-update-cb">
+                    <span>Override / update prices for existing domains</span>
+                </label>
+                <div style="display:flex; gap:8px; margin-bottom:10px;">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="previewCsvFileImport()">Parse &amp; Preview CSV</button>
+                    <button type="button" class="dh-btn dh-btn-dark" id="import-csv-commit-btn" disabled onclick="commitParsedImport('csv')">Commit CSV Import</button>
+                </div>
+                <div id="import-csv-summary" style="font-size:12px; color:var(--dh-text-secondary); margin-bottom:8px;"></div>
+                <div style="max-height:260px; overflow-y:auto; border:1px solid var(--dh-border); border-radius:8px;">
+                    <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                        <thead>
+                            <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                                <th style="padding:6px 10px;">Domain</th>
+                                <th style="padding:6px 10px;">Bin</th>
+                                <th style="padding:6px 10px;">Min Offer</th>
+                                <th style="padding:6px 10px;">Cost</th>
+                                <th style="padding:6px 10px;">State</th>
+                            </tr>
+                        </thead>
+                        <tbody id="import-csv-preview-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ============ MODE 4 : DISCOVER UNTRACKED ============ -->
+            <div id="add-mode-discover" style="display:none;">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="scanUntrackedRegistrars()">Scan Registrars (Live)</button>
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="scanUntrackedMarketplaces(false)">Scan Marketplaces (Mirrors)</button>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; cursor:pointer; margin-left:auto;">
+                        <input type="checkbox" id="import-discover-live-mp-cb">
+                        <span>Also query live marketplace APIs</span>
+                    </label>
+                </div>
+                <div id="import-discover-summary" style="font-size:12px; color:var(--dh-text-secondary); margin-bottom:8px;">No scan yet.</div>
+                <div style="max-height:300px; overflow-y:auto; border:1px solid var(--dh-border); border-radius:8px;">
+                    <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                        <thead>
+                            <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                                <th style="padding:6px 10px; width:28px;"><input type="checkbox" id="import-discover-select-all" onchange="toggleAllDiscoverRows(this.checked)" aria-label="Select all"></th>
+                                <th style="padding:6px 10px;">Domain</th>
+                                <th style="padding:6px 10px;">Source / Registrar</th>
+                                <th style="padding:6px 10px;">Expiration</th>
+                                <th style="padding:6px 10px;">Price / Est. Renewal</th>
+                                <th style="padding:6px 10px;">Cloudflare / Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody id="import-discover-tbody"></tbody>
+                    </table>
+                </div>
+                <div style="margin-top:12px;">
+                    <button type="button" class="dh-btn dh-btn-dark" id="import-discover-commit-btn" disabled onclick="commitSelectedDiscoveredDomains()">Import Selected to portfolio.db</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="dh-modal-footer">
+            <div id="add-footer-single" style="display:contents;">
+                <span id="add-footer-step1" style="display:flex; gap:8px; margin-right:auto;">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="closeDhModal('modal-add-domain')">Cancel</button>
+                    <button type="button" class="dh-btn dh-btn-dark" onclick="addDomainGoStep2()">Continue &rarr;</button>
+                </span>
+                <span id="add-footer-step2" style="display:none; flex:1; justify-content:space-between; align-items:center;">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="addDomainGoStep1()">&larr; Back</button>
+                    <button type="button" class="dh-btn dh-btn-dark" onclick="submitNewDomainToDb()">Confirm + 1-Click Onboarding</button>
+                </span>
+                <span id="add-footer-step3" style="display:none; margin-right:auto;">
+                    <button type="button" class="dh-btn dh-btn-dark" onclick="addDomainFinish()">Finish</button>
+                </span>
+            </div>
+            <button type="button" class="dh-btn dh-btn-outline" id="add-close-common-btn" style="display:none; margin-left:auto;" onclick="closeDhModal('modal-add-domain')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- =========================================================================
+     MODAL : BACKGROUND OPERATION DETAIL (ALN-1)
+     Non-blocking detail view of a running background marketplace alignment,
+     opened from the global operation pill. The progress content is rendered
+     by _dhRenderAlignProgress from the real job state.
+     ========================================================================= -->
+<div class="dh-modal-backdrop" id="modal-op-progress">
+    <div class="dh-modal" role="dialog" aria-modal="true" style="max-width: 560px;">
+        <div class="dh-modal-header">
+            <div style="display:flex; align-items:center; gap:10px;">
+                <svg width="20" height="20" style="color:var(--dh-blue-600);"><use href="#icon-automations"></use></svg>
+                <span class="dh-modal-title">Background Operation</span>
+                <span class="dh-badge dh-badge-listed" id="op-progress-domain" style="display:none;"></span>
+            </div>
+            <button type="button" class="dh-row-btn" onclick="closeDhModal('modal-op-progress')" aria-label="Close">X</button>
+        </div>
+        <div class="dh-modal-body">
+            <div id="op-progress-banner" class="dh-op-banner" style="display:none;"></div>
+            <div id="op-progress-body" style="font-size:13px;"></div>
+            <div id="op-progress-history"></div>
+        </div>
+    </div>
+</div>

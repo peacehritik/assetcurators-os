@@ -1,0 +1,299 @@
+<section id="view-marketplaces" class="dh-view-section">
+
+    <!-- 5 MARKETPLACES SYNC SUMMARY STRIP (DOUBLE BUTTONS: TEST API & MIRROR SYNC) -->
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-bottom:20px;">
+        <!-- Card 1 : Afternic v3 -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#mp-afternic"></use></svg>
+                    <span>Afternic v3</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-afternic-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>afternic_sync</code> (Microunits)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('afternic')" title="Test the API connection and measure the latency">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('afternic')" title="Update the afternic_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+
+        <!-- Card 2 : Spaceship SellerHub -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#mp-spaceship"></use></svg>
+                    <span>SellerHub</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-sellerhub-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>sellerhub_sync</code> (Min $100)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('sellerhub')" title="Test the Spaceship SellerHub API connection">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('sellerhub')" title="Update the sellerhub_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+
+        <!-- Card 3 : Atom Seller API -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#mp-atom"></use></svg>
+                    <span>Atom Seller</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-atom-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>atom_sync</code> (Standard/Prem)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('atom')" title="Test the Atom API connection">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('atom')" title="Update the atom_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+
+        <!-- Card 4 : Sedo Basic v1 -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#mp-sedo"></use></svg>
+                    <span>Sedo Basic v1</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-sedo-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>sedo_sync</code> (SedoMLS)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('sedo')" title="Test the Sedo API connection">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('sedo')" title="Update the sedo_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+
+        <!-- Card 5 : Dynadot Aftermarket v2 -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#mp-dynadot"></use></svg>
+                    <span>Dynadot v2</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-dynadot-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>dynadot_sync</code> (HMAC x100)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('dynadot_v2')" title="Test the Dynadot v2 API connection">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('dynadot')" title="Update the dynadot_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+
+        <!-- Card 6 : Unstoppable Domains (User API) -->
+        <div class="dh-card" style="margin-bottom:0; padding:16px 18px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <span class="dh-provider-inline" style="font-weight:700; color:var(--dh-text-main);">
+                    <svg width="20" height="20"><use href="#icon-globe"></use></svg>
+                    <span>Unstoppable</span>
+                </span>
+                <span class="dh-badge dh-badge-listed" id="mp-card-unstoppable-count">Sync</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:12px;">Table: <code>ud_sync</code> (User API)</div>
+            <div style="display:grid; grid-template-columns:1fr 1.3fr; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeMarketplaceFromTab('unstoppable')" title="Test the Unstoppable User API connection">
+                    Test API
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="syncMarketplaceFromTab('unstoppable')" title="Update the ud_sync table in portfolio.db">
+                    Sync Mirror
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- COMPARATOR TABLE: PORTFOLIO.DB VS 6 MARKETPLACES -->
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-emerald-600);"><use href="#icon-cart"></use></svg>
+                    <span>6-Marketplace Price Mirror &amp; Drift Detector (portfolio.db)</span>
+                </div>
+                <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:2px;">
+                    Compares the Buy Now price of each mirror table with the <code>domains</code> table of <code>portfolio.db</code>. Flags any domain that is not listed or has a price discrepancy.
+                </p>
+            </div>
+
+            <div class="dh-toolbar-controls">
+                <select id="mp-drift-filter" aria-label="Filter the price drift table" class="dh-select" onchange="renderMarketplaceMirrorTable()">
+                    <option value="all">All Active Domains</option>
+                    <option value="drift">Price Drift or Unlisted</option>
+                    <option value="nslocked">NS Locked Domains</option>
+                </select>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="probeSalesLandersHealth()" title="Check the actual HTTP response of the active Sales Pages">
+                    <svg width="14" height="14"><use href="#icon-shield"></use></svg>
+                    <span>Verify HTTPS Sales Pages</span>
+                </button>
+
+                <button type="button" class="dh-btn dh-btn-dark" onclick="fixAllPriceDrift()" title="One-click: re-push the CRM prices + TXT verifications on every drifted domain of the current filter (omni-list, Cloudflare-locked NS preserved)">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Fix Price Drift (Align All to CRM)</span>
+                </button>
+
+                <a href="/api/sedo/export-csv" class="dh-btn dh-btn-outline">
+                    <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                    <span>Sedo Bulk CSV</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="dh-table-wrap">
+            <table class="dh-table">
+                <thead>
+                    <tr>
+                        <th>Domain &amp; Active DNS Target</th>
+                        <th>CRM Price (BIN / Floor)</th>
+                        <th>Afternic Mirror</th>
+                        <th>SellerHub Mirror</th>
+                        <th>Atom Mirror</th>
+                        <th>Sedo Mirror</th>
+                        <th>Dynadot Mirror</th>
+                        <th>Unstoppable Mirror</th>
+                        <th style="text-align:right;">Syndication Action</th>
+                    </tr>
+                </thead>
+                <tbody id="dh-mp-mirror-tbody">
+                    <tr>
+                        <td colspan="9" style="text-align:center; padding:28px; color:var(--dh-text-muted);">
+                            Reading mirror tables (afternic_sync, sellerhub_sync, atom_sync, sedo_sync, dynadot_sync, ud_sync)...
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- ============ MARKETPLACE HUBS (Phase 4B : sous-onglets interactifs /api/hub/*) ============ -->
+    <div class="dh-card" style="margin-top:20px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-purple-600);"><use href="#icon-sparkle"></use></svg>
+                    <span>Marketplace Hubs - Unit &amp; Bulk Control (live APIs)</span>
+                </div>
+                <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:2px;">
+                    Per-marketplace control room: KPIs, price diff vs <code>domains</code>, and direct actions
+                    (Sedo push/remove, Dynadot set price / verify TXT / import, SellerHub checkout link, omni-align per MP).
+                </p>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="loadMpHub(_mpHubCurrentKey())" title="Re-fetch the current hub">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </div>
+        <div style="padding:16px 22px;">
+            <style>
+                #mp-hub-tabs .dh-subtab { font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; border:1px solid var(--dh-border); background:transparent; color:var(--dh-text-muted); cursor:pointer; }
+                #mp-hub-tabs .dh-subtab.active { background:var(--dh-purple-600); border-color:var(--dh-purple-600); color:#fff; }
+                #mp-hub-tabs .dh-subtab:hover:not(.active) { background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-main); }
+                #mp-hub-kpis .dh-hub-kpi { font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:9px; background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-secondary); border:1px solid var(--dh-border); }
+            </style>
+            <div id="mp-hub-tabs" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+                <button type="button" class="dh-subtab active" data-mp-hub="afternic" onclick="switchMpHub('afternic', this)">Afternic</button>
+                <button type="button" class="dh-subtab" data-mp-hub="sellerhub" onclick="switchMpHub('sellerhub', this)">SellerHub</button>
+                <button type="button" class="dh-subtab" data-mp-hub="atom" onclick="switchMpHub('atom', this)">Atom</button>
+                <button type="button" class="dh-subtab" data-mp-hub="sedo" onclick="switchMpHub('sedo', this)">Sedo</button>
+                <button type="button" class="dh-subtab" data-mp-hub="dynadot" onclick="switchMpHub('dynadot', this)">Dynadot</button>
+                <button type="button" class="dh-subtab" data-mp-hub="unstoppable" onclick="switchMpHub('unstoppable', this)">Unstoppable</button>
+            </div>
+            <div id="mp-hub-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+            <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                <table id="mp-hub-table" style="width:100%; border-collapse:collapse; font-size:12.5px; min-width:880px;">
+                    <thead>
+                        <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                            <th style="padding:9px 12px;">Domain</th>
+                            <th style="padding:9px 12px;">CRM BIN</th>
+                            <th style="padding:9px 12px;">Hub Price</th>
+                            <th style="padding:9px 12px;">Diff</th>
+                            <th style="padding:9px 12px;">Status</th>
+                            <th style="padding:9px 12px;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="mp-hub-tbody">
+                        <tr><td colspan="6" style="padding:14px 12px; color:var(--dh-text-muted);">Loading hub...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ WATCHLIST / LISTING MONITOR (Phase 4B: modeled after Sudos /users/listings) ============ -->
+    <div class="dh-card" style="margin-top:20px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-emerald-600);"><use href="#icon-bell"></use></svg>
+                    <span>Acquisition Watchlist &amp; Listing Monitor (RDAP availability alerts)</span>
+                </div>
+                <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:2px;">
+                    Track target / expiring domains (Domain + Budget + Reason). Probed by RDAP every 6 hours (APScheduler)
+                    or on demand; instant Telegram alert (+ optional Slack webhook) when a domain becomes available.
+                </p>
+            </div>
+        </div>
+        <div style="padding:16px 22px;">
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+                <input type="text" id="watchlist-domain-input" class="dh-input" style="width:220px;" placeholder="example.com" aria-label="Domain to watch">
+                <input type="number" id="watchlist-budget-input" class="dh-input" style="width:130px;" placeholder="Budget USD" min="0" step="100" aria-label="Target budget in USD">
+                <input type="text" id="watchlist-reason-input" class="dh-input" style="flex:1; min-width:200px;" placeholder="Reason / target (optional)" aria-label="Reason">
+                <button type="button" class="dh-btn dh-btn-dark" onclick="watchlistAdd()">
+                    <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                    <span>Add to Watchlist</span>
+                </button>
+                <button type="button" class="dh-btn dh-btn-outline" onclick="watchlistCheckAll()" title="Probe every watching domain now (max 50, RDAP)">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Check All Now</span>
+                </button>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; padding:10px 12px; border:1px dashed var(--dh-border); border-radius:10px;">
+                <span id="watchlist-notify-status" style="font-size:11.5px; font-weight:700; color:var(--dh-text-muted);">Loading notification channels...</span>
+                <input type="text" id="watchlist-slack-url" class="dh-input" style="flex:1; min-width:240px;" placeholder="https://hooks.slack.com/services/... (optional Slack webhook)" aria-label="Slack webhook URL">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="saveWatchlistSlack()">Save Slack Webhook</button>
+            </div>
+            <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                <table id="watchlist-table" style="width:100%; border-collapse:collapse; font-size:12.5px; min-width:880px;">
+                    <thead>
+                        <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                            <th style="padding:9px 12px;">Domain</th>
+                            <th style="padding:9px 12px;">Budget</th>
+                            <th style="padding:9px 12px;">Reason</th>
+                            <th style="padding:9px 12px;">Status</th>
+                            <th style="padding:9px 12px;">Last Checked</th>
+                            <th style="padding:9px 12px;">Last Result</th>
+                            <th style="padding:9px 12px;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="watchlist-tbody">
+                        <tr><td colspan="7" style="padding:14px 12px; color:var(--dh-text-muted);">Loading watchlist...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</section>

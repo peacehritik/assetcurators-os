@@ -1,0 +1,1518 @@
+
+<!-- =========================================================================
+     VIEW 1 : INVESTOR DASHBOARD (100% DYNAMIC FROM PORTFOLIO.DB)
+     ========================================================================= -->
+<section id="view-dashboard" class="dh-view-section active">
+
+    <!-- HERO BANNER -->
+    <div class="dh-hero-banner">
+        <div class="dh-hero-content">
+            <div class="dh-hero-pill">Your Domain Business, Simplified</div>
+            <h1 class="dh-hero-title">
+                Domain Portfolio<br>
+                CRM &amp; <span>Registrar Hub</span>
+            </h1>
+            <p class="dh-hero-subtitle">
+                Manage, monitor and monetize your domains with powerful tools and seamless integrations. 100% driven by your local or VPS SQLite database (portfolio.db).
+            </p>
+            <div class="dh-hero-actions">
+                <button type="button" class="dh-btn-emerald" onclick="scrollToPortfolioTable()">
+                    <span>Manage Your Domains</span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                </button>
+                <a href="/assistant" class="dh-btn-ghost-dark">
+                    <svg width="15" height="15"><use href="#icon-sparkle"></use></svg>
+                    <span>AI Domain Assistant</span>
+                </a>
+                <a href="/how-it-works" class="dh-btn-ghost-dark">
+                    <svg width="15" height="15"><use href="#icon-help"></use></svg>
+                    <span>Architecture Guide</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- ILLUSTRATION VECTORIELLE 3D GLOBE + TLD BADGES + GROWTH CHART -->
+        <div class="dh-hero-visual" aria-hidden="true">
+            <svg viewBox="0 0 380 200" width="100%" height="100%">
+                <defs>
+                    <radialGradient id="globeGrad" cx="40%" cy="35%" r="65%">
+                        <stop offset="0%" stop-color="#1e40af" stop-opacity="0.9"/>
+                        <stop offset="55%" stop-color="#0f172a" stop-opacity="0.95"/>
+                        <stop offset="100%" stop-color="#064e3b" stop-opacity="0.9"/>
+                    </radialGradient>
+                    <linearGradient id="barGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#34d399"/>
+                        <stop offset="100%" stop-color="#059669"/>
+                    </linearGradient>
+                </defs>
+                <ellipse cx="170" cy="95" rx="125" ry="42" fill="none" stroke="rgba(52, 211, 153, 0.25)" stroke-width="1.5" transform="rotate(-14 170 95)"/>
+                <ellipse cx="170" cy="95" rx="105" ry="34" fill="none" stroke="rgba(59, 130, 246, 0.25)" stroke-width="1.2" transform="rotate(18 170 95)"/>
+                <circle cx="170" cy="95" r="68" fill="url(#globeGrad)" stroke="rgba(52, 211, 153, 0.4)" stroke-width="1.5"/>
+                <ellipse cx="170" cy="95" rx="34" ry="68" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+                <line x1="102" y1="95" x2="238" y2="95" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+                <line x1="112" y1="62" x2="228" y2="62" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+                <line x1="112" y1="128" x2="228" y2="128" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+                <g transform="translate(52, 42) rotate(-10)">
+                    <rect width="54" height="26" rx="8" fill="#10b981" stroke="#6ee7b7" stroke-width="1.2"/>
+                    <text x="27" y="17" fill="#ffffff" font-size="12" font-weight="800" text-anchor="middle">.com</text>
+                </g>
+                <g transform="translate(242, 46) rotate(8)">
+                    <rect width="50" height="25" rx="8" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.2"/>
+                    <text x="25" y="16.5" fill="#ffffff" font-size="12" font-weight="800" text-anchor="middle">.net</text>
+                </g>
+                <g transform="translate(82, 132) rotate(-6)">
+                    <rect width="50" height="25" rx="8" fill="#7c3aed" stroke="#c4b5fd" stroke-width="1.2"/>
+                    <text x="25" y="16.5" fill="#ffffff" font-size="12" font-weight="800" text-anchor="middle">.org</text>
+                </g>
+                <g transform="translate(222, 102)">
+                    <rect width="138" height="84" rx="12" fill="rgba(15, 23, 42, 0.88)" stroke="rgba(16, 185, 129, 0.45)" stroke-width="1.5"/>
+                    <rect x="18" y="54" width="14" height="18" rx="3" fill="url(#barGrad)" opacity="0.7"/>
+                    <rect x="40" y="44" width="14" height="28" rx="3" fill="url(#barGrad)" opacity="0.8"/>
+                    <rect x="62" y="34" width="14" height="38" rx="3" fill="url(#barGrad)" opacity="0.9"/>
+                    <rect x="84" y="24" width="14" height="48" rx="3" fill="url(#barGrad)"/>
+                    <rect x="106" y="14" width="14" height="58" rx="3" fill="url(#barGrad)"/>
+                    <path d="M22 48 L47 38 L69 28 L91 18 L113 9" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+                </g>
+            </svg>
+        </div>
+    </div>
+
+    <!-- 4 KPI METRIC CARDS WITH SVG SPARKLINES (100% PORTFOLIO.DB) -->
+    <div class="dh-kpi-grid">
+        <div class="dh-kpi-card">
+            <div class="dh-kpi-top">
+                <div class="dh-kpi-icon blue">
+                    <svg width="20" height="20"><use href="#icon-globe"></use></svg>
+                </div>
+                <div class="dh-kpi-meta">
+                    <div class="dh-kpi-label">Total Domains</div>
+                    <div class="dh-kpi-value-row">
+                        <span class="dh-kpi-value" id="kpi-total-domains">-</span>
+                        <span class="dh-kpi-delta" id="kpi-active-ratio">Loading...</span>
+                    </div>
+                    <div class="dh-kpi-subtext" id="kpi-domains-sub">Source: domains table (portfolio.db)</div>
+                </div>
+            </div>
+            <div class="dh-kpi-sparkline" id="sparkline-domains"></div>
+        </div>
+
+        <div class="dh-kpi-card">
+            <div class="dh-kpi-top">
+                <div class="dh-kpi-icon emerald">
+                    <svg width="20" height="20"><use href="#icon-dollar"></use></svg>
+                </div>
+                <div class="dh-kpi-meta">
+                    <div class="dh-kpi-label">Total Value (BIN)</div>
+                    <div class="dh-kpi-value-row">
+                        <span class="dh-kpi-value" id="kpi-total-value">$0</span>
+                        <span class="dh-kpi-delta" id="kpi-floor-total">Floor: $0</span>
+                    </div>
+                    <div class="dh-kpi-subtext" id="kpi-avg-price">Calibrated average Buy Now</div>
+                </div>
+            </div>
+            <div class="dh-kpi-sparkline" id="sparkline-value"></div>
+        </div>
+
+        <div class="dh-kpi-card">
+            <div class="dh-kpi-top">
+                <div class="dh-kpi-icon purple">
+                    <svg width="20" height="20"><use href="#icon-cart"></use></svg>
+                </div>
+                <div class="dh-kpi-meta">
+                    <div class="dh-kpi-label">For Sale (Syndication)</div>
+                    <div class="dh-kpi-value-row">
+                        <span class="dh-kpi-value" id="kpi-for-sale">-</span>
+                        <span class="dh-kpi-delta" id="kpi-listings-count">6 Marketplaces</span>
+                    </div>
+                    <div class="dh-kpi-subtext" id="kpi-nslock-sub">Locked NS detected in DB</div>
+                </div>
+            </div>
+            <div class="dh-kpi-sparkline" id="sparkline-forsale"></div>
+        </div>
+
+        <div class="dh-kpi-card">
+            <div class="dh-kpi-top">
+                <div class="dh-kpi-icon amber">
+                    <svg width="20" height="20"><use href="#icon-eye"></use></svg>
+                </div>
+                <div class="dh-kpi-meta">
+                    <div class="dh-kpi-label">Views (30d) &amp; Catch-All</div>
+                    <div class="dh-kpi-value-row">
+                        <span class="dh-kpi-value" id="kpi-views-30d">0</span>
+                        <span class="dh-kpi-delta" id="kpi-catchall-ratio">PM Sync</span>
+                    </div>
+                    <div class="dh-kpi-subtext" id="kpi-leads-sub">Afternic 30d + PurelyMail</div>
+                </div>
+            </div>
+            <div class="dh-kpi-sparkline" id="sparkline-views"></div>
+        </div>
+    </div>
+
+    <!-- MAIN DOMAIN PORTFOLIO TABLE CARD -->
+    <div class="dh-card" id="dh-portfolio-card">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18" style="color:var(--dh-navy-900);"><use href="#icon-analytics"></use></svg>
+                <span>Domain Portfolio</span>
+                <span class="dh-badge dh-badge-pending" id="dh-Filtered-Count-Badge" style="font-size:11.5px;">0 domains</span>
+            </div>
+
+            <div class="dh-toolbar-controls">
+                <!-- Registrar filter populated dynamically from portfolio.db -->
+                <select id="filter-registrar" aria-label="Filter by registrar" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All Registrars (DB)</option>
+                </select>
+
+                <select id="filter-status" aria-label="Filter by status" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All Status</option>
+                    <optgroup label="Status">
+                        <option value="Actif">Listed / Active</option>
+                        <option value="Pending">Pending Sync</option>
+                        <option value="NSLocked">NS Locked (Keep NS &amp; Push Records)</option>
+                        <option value="Cloudflare">Cloudflare NS Active</option>
+                        <option value="Vendu">Sold</option>
+                    </optgroup>
+                    <optgroup label="Expiration">
+                        <option value="Expiring">Expiring &lt; 90d</option>
+                        <option value="Expiring60">Expiring &lt; 60d</option>
+                        <option value="Expiring7">Expiring &lt; 7d</option>
+                    </optgroup>
+                    <optgroup label="Lifecycle Decision">
+                        <option value="DecisionDrop">Decision: DROP</option>
+                        <option value="DecisionRenew">Decision: RENEW</option>
+                        <option value="DecisionReview">Decision: REVIEW</option>
+                    </optgroup>
+                    <optgroup label="Catch-All">
+                        <option value="CatchallActive">Catch-All Active (DNS OK)</option>
+                        <option value="CatchallInactive">Catch-All Inactive / DNS KO</option>
+                    </optgroup>
+                </select>
+
+                <select id="filter-lander" aria-label="Filter by sales page" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All Sales Landers</option>
+                    <option value="afternic">Lander: Afternic</option>
+                    <option value="atom">Lander: Atom</option>
+                    <option value="spaceship">Lander: Spaceship SSL</option>
+                    <option value="sedo">Lander: Sedo</option>
+                    <option value="dynadot">Lander: Dynadot</option>
+                    <option value="sovereign">Lander: Sovereign (White-Label)</option>
+                    <option value="none">No Lander / Custom DNS</option>
+                </select>
+
+                <select id="filter-folder" aria-label="Filter by folder" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All Folders (DB)</option>
+                </select>
+
+                <select id="filter-tld" aria-label="Filter by TLD" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All TLDs (DB)</option>
+                </select>
+
+                <select id="filter-market-status" aria-label="Filter by marketplace listing status" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="">All Market Status</option>
+                    <option value="all6">Listed on All 6 MPs</option>
+                    <option value="drift">Price Drift / Unmatched</option>
+                    <option value="missing_any">Missing Any Marketplace</option>
+                    <option value="none">Not Listed Anywhere</option>
+                </select>
+
+                <select id="sort-portfolio" aria-label="Sort the portfolio table" class="dh-select" onchange="applyPortfolioFilters()">
+                    <option value="domain_asc">Sort: Domain (A-Z)</option>
+                    <option value="price_desc">Sort: Price (High-Low)</option>
+                    <option value="price_asc">Sort: Price (Low-High)</option>
+                    <option value="expiry_asc">Sort: Expiration (Soonest)</option>
+                </select>
+
+                <!-- COLUMN CHOOSER (Sudos-grade configurable columns) -->
+                <div class="dh-dropdown-wrap">
+                    <button type="button" class="dh-btn dh-btn-outline" id="dh-columns-btn" onclick="toggleHeaderDropdown('dh-columns-dropdown')" aria-haspopup="true" aria-expanded="false">
+                        <svg width="14" height="14"><use href="#icon-settings"></use></svg>
+                        <span>Columns</span>
+                    </button>
+                    <div class="dh-dropdown-menu" id="dh-columns-dropdown" style="width:230px; max-height:340px; overflow-y:auto; padding:10px 12px;">
+                        <div id="dh-columns-checklist" style="display:flex; flex-direction:column; gap:6px; margin-bottom:12px;"></div>
+                        <div style="display:flex; gap:6px; border-top:1px solid var(--dh-border); padding-top:10px;">
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" style="flex:1;" onclick="resetPortfolioColumnPrefs()">Reset Default</button>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" style="flex:1;" onclick="savePortfolioColumnPrefs()">Save Layout</button>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="openAddDomainModal()">
+                    <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                    <span>Add Domain</span>
+                </button>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="openAddDomainModal('csv')" title="Import Center - CSV / TSV Upload (Phase 3B-1)">
+                    <svg width="14" height="14"><use href="#icon-database"></use></svg>
+                    <span>Import CSV / Bulk</span>
+                </button>
+
+                <div class="dh-dropdown-wrap">
+                    <button type="button" class="dh-btn dh-btn-dark" onclick="toggleHeaderDropdown('dh-export-menu')">
+                        <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                        <span>Export</span>
+                    </button>
+                    <div class="dh-dropdown-menu" id="dh-export-menu" style="width: 220px;">
+                        <button type="button" class="dh-dropdown-item" onclick="exportPortfolioCsv()">
+                            <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                            <span>Export Portfolio CSV</span>
+                        </button>
+                        <a href="/api/sedo/export-csv" class="dh-dropdown-item">
+                            <svg width="14" height="14"><use href="#mp-sedo"></use></svg>
+                            <span>Export Sedo Bulk CSV</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- BULK ACTION BAR -->
+        <div id="dh-bulk-bar" style="display:none; padding:10px 22px; background:#eff6ff; border-bottom:1px solid #bfdbfe; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <div style="font-size:13px; font-weight:600; color:#1e40af;">
+                <span id="dh-bulk-selected-count">0</span> domain(s) selected
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="openBulkActionsModal()">
+                    <svg width="13" height="13"><use href="#icon-dots"></use></svg>
+                    <span>Bulk Actions Menu...</span>
+                </button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="bulkSetNsLockSelected(true)">Lock NS (Keep NS &amp; Add Records)</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="bulkSetNsLockSelected(false)">Unlock NS &amp; Records</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="bulkOmniListSelected()">Omni-List 6 Marketplaces</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="exportPortfolioCsv()">Export CSV</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="clearBulkSelection()">Clear Selection</button>
+            </div>
+        </div>
+
+        <!-- PORTFOLIO DATA TABLE -->
+        <div class="dh-table-wrap">
+            <table class="dh-table" id="dh-portfolio-table">
+                <thead>
+                    <tr>
+                        <th data-col="select" style="width:36px;">
+                            <input type="checkbox" id="dh-select-all" onchange="toggleSelectAllDomains(this.checked)" aria-label="Select all">
+                        </th>
+                        <th data-col="domain">Domain</th>
+                        <th data-col="status">Status</th>
+                        <th data-col="folder">Folder</th>
+                        <th data-col="category">Category</th>
+                        <th data-col="decision">Decision</th>
+                        <th data-col="lander">Marketplace &amp; Lander</th>
+                        <th data-col="prices">Price (BIN / Floor)</th>
+                        <th data-col="mp_afternic">Afternic</th>
+                        <th data-col="mp_sedo">Sedo</th>
+                        <th data-col="mp_atom">Atom</th>
+                        <th data-col="mp_spaceship">SellerHub</th>
+                        <th data-col="mp_dynadot">Dynadot</th>
+                        <th data-col="mp_unstoppable">Unstoppable</th>
+                        <th data-col="purchase_cost">Purchase</th>
+                        <th data-col="renewal_cost">Renewal/yr</th>
+                        <th data-col="views_30d">Views 30d</th>
+                        <th data-col="offers">Offers</th>
+                        <th data-col="registrar">Registrar</th>
+                        <th data-col="dns_target">Active DNS Target</th>
+                        <th data-col="ns_lock">NS Lock &amp; Record Policy</th>
+                        <th data-col="expiry_pm">Expiration / Catch-All</th>
+                        <th data-col="actions" style="text-align:right;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="dh-portfolio-tbody">
+                    <tr>
+                        <td colspan="23" style="text-align:center; padding:32px; color:var(--dh-text-muted);">
+                            Loading data from portfolio.db...
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- PAGINATION FOOTER -->
+        <div style="padding:14px 22px; border-top:1px solid var(--dh-border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; background:var(--dh-bg-subtle);">
+            <div style="font-size:12.5px; color:var(--dh-text-muted);" id="dh-table-pagination-info">
+                Single source: portfolio.db
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="changePortfolioPage(-1)">Previous</button>
+                <span style="font-size:12.5px; font-weight:600; padding:0 8px;" id="dh-current-page-label">Page 1</span>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="changePortfolioPage(1)">Next</button>
+                <select id="dh-page-size" aria-label="Rows per page" class="dh-select" style="height:30px; font-size:12px;" onchange="changePortfolioPageSize(this.value)">
+                    <option value="15">15 / page</option>
+                    <option value="25" selected>25 / page</option>
+                    <option value="50">50 / page</option>
+                    <option value="500">Show all</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <!-- BOTTOM 3-COLUMN BENTO GRID -->
+    <div class="dh-bento-grid">
+        <div class="dh-card" style="margin-bottom:0;">
+            <div class="dh-card-header">
+                <div class="dh-card-title">
+                    <svg width="17" height="17" style="color:var(--dh-emerald-600);"><use href="#icon-analytics"></use></svg>
+                    <span>Marketplace Performance (Sync Tables)</span>
+                </div>
+                <select id="dh-perf-metric" aria-label="Marketplace performance metric" class="dh-select" style="height:30px; font-size:12px;" onchange="renderMarketplacePerformanceChart()">
+                    <option value="coverage">Sync Coverage (portfolio.db)</option>
+                    <option value="pricing">Price Distribution</option>
+                </select>
+            </div>
+            <div style="padding:16px 20px;">
+                <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:12px; font-size:12px; font-weight:600; color:var(--dh-text-secondary);">
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#10b981; display:inline-block;"></i> Afternic (<span id="leg-afternic">-</span>)</span>
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#3b82f6; display:inline-block;"></i> Atom (<span id="leg-atom">-</span>)</span>
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#8b5cf6; display:inline-block;"></i> Dynadot (<span id="leg-dynadot">-</span>)</span>
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#2563eb; display:inline-block;"></i> Unstoppable (<span id="leg-unstoppable">0</span>)</span>
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#f59e0b; display:inline-block;"></i> Spaceship (<span id="leg-sellerhub">-</span>)</span>
+                    <span style="display:inline-flex; align-items:center; gap:5px;"><i style="width:9px; height:9px; border-radius:50%; background:#06b6d4; display:inline-block;"></i> Sedo (<span id="leg-sedo">-</span>)</span>
+                </div>
+                <div id="dh-marketplace-chart-box" style="width:100%; height:195px;"></div>
+            </div>
+        </div>
+
+        <div class="dh-card" style="margin-bottom:0;">
+            <div class="dh-card-header">
+                <div class="dh-card-title">
+                    <svg width="17" height="17" style="color:var(--dh-navy-900);"><use href="#icon-automations"></use></svg>
+                    <span>Quick Actions</span>
+                </div>
+            </div>
+            <div class="dh-quick-actions-list">
+                <button type="button" class="dh-quick-action-item" onclick="openAddDomainModal()">
+                    <div class="dh-qa-icon">
+                        <svg width="16" height="16"><use href="#icon-plus"></use></svg>
+                    </div>
+                    <span>Add Domain to portfolio.db</span>
+                </button>
+                <button type="button" class="dh-quick-action-item" onclick="switchCrmView('view-marketplaces')">
+                    <div class="dh-qa-icon">
+                        <svg width="16" height="16"><use href="#icon-shield"></use></svg>
+                    </div>
+                    <span>Verify Domains (Push TXT on Active NS)</span>
+                </button>
+                <button type="button" class="dh-quick-action-item" onclick="switchCrmView('view-marketplaces')">
+                    <div class="dh-qa-icon">
+                        <svg width="16" height="16"><use href="#icon-send"></use></svg>
+                    </div>
+                    <span>Publish on Marketplaces</span>
+                </button>
+                <button type="button" class="dh-quick-action-item" onclick="switchCrmView('view-settings')">
+                    <div class="dh-qa-icon" style="background:var(--dh-blue-50); color:var(--dh-blue-600);">
+                        <svg width="16" height="16"><use href="#icon-settings"></use></svg>
+                    </div>
+                    <span>Setup NS Lock &amp; Automation</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="dh-card" style="margin-bottom:0;">
+            <div class="dh-card-header">
+                <div class="dh-card-title">
+                    <svg width="17" height="17" style="color:var(--dh-navy-900);"><use href="#icon-database"></use></svg>
+                    <span>Recent Activity (dns_audit_logs)</span>
+                </div>
+                <button type="button" class="dh-footer-link" style="color:var(--dh-blue-600); font-weight:600; font-size:12.5px;" onclick="switchCrmView('view-analytics')">
+                    View All &rarr;
+                </button>
+            </div>
+            <div class="dh-activity-list" id="dh-recent-activity-list">
+                <div style="color:var(--dh-text-muted); font-size:12.5px;">Reading dns_audit_logs...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BOTTOM GROWTH BANNER -->
+    <div class="dh-growth-banner">
+        <div class="dh-growth-left">
+            <div style="width:46px; height:46px; border-radius:12px; background:rgba(16,185,129,0.18); border:1px solid rgba(16,185,129,0.4); display:flex; align-items:center; justify-content:center; color:#34d399; flex-shrink:0;">
+                <svg width="22" height="22"><use href="#icon-analytics"></use></svg>
+            </div>
+            <div>
+                <div class="dh-growth-title">Grow Your Domain Business</div>
+                <div class="dh-growth-desc">Automate listings, keep your custom Nameservers intact while pushing DNS records, and maximize portfolio value.</div>
+            </div>
+        </div>
+        <button type="button" class="dh-btn-emerald" onclick="switchCrmView('view-wino')">
+            <span>Explore Advanced Features</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </button>
+    </div>
+
+    <!-- BULK ACTIONS MODAL (Sudos-grade: 8 backend bulk actions) -->
+    <div class="dh-modal-backdrop" id="dh-bulk-modal">
+        <div class="dh-modal" role="dialog" aria-modal="true" style="max-width:600px;">
+            <div class="dh-modal-header">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <svg width="20" height="20" style="color:var(--dh-blue-600);"><use href="#icon-automations"></use></svg>
+                    <span class="dh-modal-title">Bulk Actions</span>
+                </div>
+                <button type="button" class="dh-row-btn" onclick="closeBulkActionsModal()" aria-label="Close">X</button>
+            </div>
+
+            <div class="dh-modal-body">
+                <!-- Selection summary -->
+                <div style="border:1px solid var(--dh-border); border-radius:12px; padding:14px 16px; background:var(--dh-bg-subtle); margin-bottom:16px;">
+                    <div style="font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">
+                        <span id="bulk-modal-count">0</span> domain(s) selected
+                    </div>
+                    <div id="bulk-modal-preview" style="font-size:12px; color:var(--dh-text-secondary); line-height:1.5;">
+                        No selection.
+                    </div>
+                </div>
+
+                <!-- Action selector -->
+                <label for="bulk-modal-action" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Action</label>
+                <select id="bulk-modal-action" class="dh-select" style="width:100%; margin-bottom:14px;" onchange="onBulkModalActionChange()">
+                    <option value="set_folder">Set Folder</option>
+                    <option value="set_category">Set Category</option>
+                    <option value="set_decision">Set Decision (Jev)</option>
+                    <option value="update_capitalization">Update Capitalization (display_name)</option>
+                    <option value="adjust_prices">Adjust Prices (+/- % or fixed BIN)</option>
+                    <option value="fetch_nameservers">Fetch Latest Nameservers</option>
+                    <option value="sync_registrars">Sync Registrar Data</option>
+                    <option value="delete">Delete Domains (dangerous)</option>
+                </select>
+
+                <!-- Contextual parameter panels -->
+                <div id="bulk-param-folder" style="display:none; margin-bottom:14px;">
+                    <label for="bulk-folder-input" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Folder name</label>
+                    <input type="text" id="bulk-folder-input" class="dh-input" style="width:100%;" placeholder="e.g. Premium, Expiry, Brandable" maxlength="100">
+                </div>
+
+                <div id="bulk-param-category" style="display:none; margin-bottom:14px;">
+                    <label for="bulk-category-select" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Category</label>
+                    <select id="bulk-category-select" class="dh-select" style="width:100%;">
+                        <option value="Brandable">Brandable</option>
+                        <option value="Exact Match">Exact Match</option>
+                        <option value="Keyword">Keyword</option>
+                        <option value="Numeric">Numeric</option>
+                        <option value="Abbreviation">Abbreviation</option>
+                        <option value="Other">Other</option>
+                    </select>
+                </div>
+
+                <div id="bulk-param-decision" style="display:none; margin-bottom:14px;">
+                    <label for="bulk-decision-select" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Lifecycle decision</label>
+                    <select id="bulk-decision-select" class="dh-select" style="width:100%;">
+                        <option value="RENEW">RENEW</option>
+                        <option value="REVIEW">REVIEW</option>
+                        <option value="DROP">DROP</option>
+                        <option value="N/A">N/A</option>
+                    </select>
+                </div>
+
+                <div id="bulk-param-cap" style="display:none; margin-bottom:14px;">
+                    <label for="bulk-cap-mode" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Capitalization mode</label>
+                    <select id="bulk-cap-mode" class="dh-select" style="width:100%;">
+                        <option value="title">Title Case (MyBrand.com)</option>
+                        <option value="lower">Lowercase (mybrand.com)</option>
+                        <option value="upper">UPPERCASE (MYBRAND.COM)</option>
+                    </select>
+                    <p style="font-size:11px; color:var(--dh-text-muted); margin-top:6px;">
+                        Only the display capitalization is changed (domain_name is never modified).
+                    </p>
+                </div>
+
+                <div id="bulk-param-prices" style="display:none; margin-bottom:14px;">
+                    <label for="bulk-price-mode" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Mode</label>
+                    <select id="bulk-price-mode" class="dh-select" style="width:100%; margin-bottom:10px;" onchange="onBulkPriceModeChange()">
+                        <option value="percent">Percent (+/- %)</option>
+                        <option value="fixed_bin">Fixed BIN price</option>
+                        <option value="recalibrate">Recalibrate from target</option>
+                    </select>
+                    <div id="bulk-price-percent-wrap">
+                        <label for="bulk-price-percent" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Percent change (e.g. 10 or -15)</label>
+                        <input type="number" id="bulk-price-percent" class="dh-input" style="width:100%;" placeholder="+10 or -15" step="1">
+                    </div>
+                    <div id="bulk-price-fixed-wrap" style="display:none;">
+                        <label for="bulk-price-bin" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">New Buy Now price ($)</label>
+                        <input type="number" id="bulk-price-bin" class="dh-input" style="width:100%;" placeholder="1000" min="1" step="10">
+                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--dh-text-secondary); margin-top:10px; cursor:pointer;">
+                        <input type="checkbox" id="bulk-price-recalibrate" checked> Recalibrate target / floor / min offer (invariant kept)
+                    </label>
+                </div>
+
+                <div id="bulk-param-delete" style="display:none; margin-bottom:14px; border:1px solid #fecdd3; background:#fff1f2; border-radius:10px; padding:12px 14px;">
+                    <label style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#be123c; cursor:pointer;">
+                        <input type="checkbox" id="bulk-delete-confirm"> I understand this permanently deletes the selected domains from portfolio.db
+                    </label>
+                </div>
+
+                <div id="bulk-param-info" style="display:none; margin-bottom:14px; font-size:12px; color:var(--dh-text-secondary);">
+                    This action runs immediately against the selected domains.
+                </div>
+            </div>
+
+            <div class="dh-modal-footer">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="closeBulkActionsModal()">Cancel</button>
+                <button type="button" class="dh-btn dh-btn-dark" id="bulk-modal-submit-btn" onclick="executeBulkActionFromModal()">Execute Bulk Action</button>
+            </div>
+        </div>
+    </div>
+
+</section>
+
+<!-- =========================================================================
+     VIEW 2 : MY DOMAINS (FULL SCREEN)
+     ========================================================================= -->
+<section id="view-domains" class="dh-view-section">
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18"><use href="#icon-globe"></use></svg>
+                <span>My Domains - Full Portfolio &amp; NS Lock Control (portfolio.db)</span>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="switchCrmView('view-dashboard')">Back to Summary View</button>
+                <button type="button" class="dh-btn dh-btn-dark" onclick="openAddDomainModal()">
+                    <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                    <span>Add Domain</span>
+                </button>
+            </div>
+        </div>
+        <div style="padding:18px 22px;">
+            <!-- ============ DOMAINS SUB-VIEWS (Phase 3B-2 : Portfolio / Archive) ============ -->
+            <style>
+                #dh-domains-subtabs .dh-subtab { font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; border:1px solid var(--dh-border); background:transparent; color:var(--dh-text-muted); cursor:pointer; display:inline-flex; align-items:center; gap:7px; }
+                #dh-domains-subtabs .dh-subtab.active { background:var(--dh-emerald-600); border-color:var(--dh-emerald-600); color:#fff; }
+                #dh-domains-subtabs .dh-subtab:hover:not(.active) { background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-main); }
+                #dh-archive-total-badge { font-size:11px; font-weight:700; padding:1px 8px; border-radius:9px; background:rgba(220,38,38,.14); color:#be123c; }
+                #dh-domains-subtabs .dh-subtab.active #dh-archive-total-badge { background:rgba(255,255,255,.22); color:#fff; }
+                #dh-expiring-total-badge { font-size:11px; font-weight:700; padding:1px 8px; border-radius:9px; background:rgba(217,119,6,.18); color:#b45309; }
+                #dh-domains-subtabs .dh-subtab.active #dh-expiring-total-badge { background:rgba(255,255,255,.22); color:#fff; }
+            </style>
+            <div class="dh-subtabs-bar" id="dh-domains-subtabs" style="display:flex; gap:6px; flex-wrap:wrap; border-bottom:1px solid var(--dh-border); padding-bottom:10px; margin-bottom:14px;">
+                <button type="button" class="dh-subtab active" data-domains-subview="portfolio" onclick="switchDomainsSubView('portfolio', this)">Active Portfolio</button>
+                <button type="button" class="dh-subtab" data-domains-subview="expiring" onclick="switchDomainsSubView('expiring', this)">Expiring &le; 7 Days <span id="dh-expiring-total-badge">0</span></button>
+                <button type="button" class="dh-subtab" data-domains-subview="archive" onclick="switchDomainsSubView('archive', this)">Deleted &amp; Dropped Archive <span id="dh-archive-total-badge">0</span></button>
+            </div>
+            <div id="dh-domains-Mirror-Slot"></div>
+
+            <div id="dh-domains-archive-panel" style="display:none;">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <select id="archive-type-filter" aria-label="Archive type filter" class="dh-input" style="width:150px;" onchange="loadDomainsArchive()">
+                        <option value="all">All types</option>
+                        <option value="deleted">Deleted</option>
+                        <option value="dropped">Dropped</option>
+                    </select>
+                    <input type="search" id="archive-search-input" aria-label="Search archived domains" class="dh-input" style="flex:1; min-width:200px;" placeholder="Search archived domains..." oninput="window._dhArchiveDebounce && window._dhArchiveDebounce()">
+                    <button type="button" class="dh-btn dh-btn-outline" onclick="loadDomainsArchive()">
+                        <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                        <span>Refresh</span>
+                    </button>
+                    <button type="button" class="dh-btn dh-btn-outline" style="color:#be123c; border-color:#fecdd3;" onclick="purgeSelectedArchiveDomains(this)">Purge Selected</button>
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table id="dh-archive-table" style="width:100%; border-collapse:collapse; font-size:12.5px; min-width:1120px;">
+                        <thead>
+                            <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                                <th style="padding:9px 12px; width:30px;"><input type="checkbox" id="archive-select-all" onchange="toggleSelectAllArchive(this.checked)" aria-label="Select all archived domains"></th>
+                                <th style="padding:9px 12px;">Domain</th>
+                                <th style="padding:9px 12px;">Type</th>
+                                <th style="padding:9px 12px;">Last BIN Price</th>
+                                <th style="padding:9px 12px;">Purchase Cost</th>
+                                <th style="padding:9px 12px;">Registrar</th>
+                                <th style="padding:9px 12px;">Exp Date</th>
+                                <th style="padding:9px 12px;">Lifecycle / Recovery</th>
+                                <th style="padding:9px 12px;">Reason</th>
+                                <th style="padding:9px 12px;">Archived At</th>
+                                <th style="padding:9px 12px;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dh-archive-tbody">
+                            <tr><td colspan="11" style="padding:14px 12px; color:var(--dh-text-muted);">Loading archive...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 3rd sub-view: active domains expiring within the next 7 days -->
+            <div id="dh-domains-expiring-panel" style="display:none;">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <span style="font-size:12.5px; color:var(--dh-text-secondary);">
+                        Active domains whose registrar expiration falls within the next 7 days. Already-expired domains are listed first — renew before the grace period ends to avoid loss.
+                    </span>
+                    <button type="button" class="dh-btn dh-btn-outline" style="margin-left:auto;" onclick="loadExpiringDomains()">
+                        <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table id="dh-expiring-table" style="width:100%; border-collapse:collapse; font-size:12.5px; min-width:980px;">
+                        <thead>
+                            <tr style="background:var(--dh-bg-subtle); text-align:left; color:var(--dh-text-muted);">
+                                <th style="padding:9px 12px;">Domain</th>
+                                <th style="padding:9px 12px;">Registrar</th>
+                                <th style="padding:9px 12px;">Status</th>
+                                <th style="padding:9px 12px;">Buy Now</th>
+                                <th style="padding:9px 12px;">Floor</th>
+                                <th style="padding:9px 12px;">Exp Date</th>
+                                <th style="padding:9px 12px;">Days Left</th>
+                                <th style="padding:9px 12px;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dh-expiring-tbody">
+                            <tr><td colspan="8" style="padding:14px 12px; color:var(--dh-text-muted);">Loading expiring domains...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 3 : AUTOMATIONS (NS LOCK POLICY, OMNI-LIST, HTTPS LANDERS, PURELYMAIL)
+     ========================================================================= -->
+<section id="view-automations" class="dh-view-section">
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18" style="color:var(--dh-purple-600);"><use href="#icon-automations"></use></svg>
+                <span>Smart DNS Routing &amp; Portfolio Automations</span>
+            </div>
+            <span class="dh-badge dh-badge-listed"><span class="dh-badge-dot"></span> Source: portfolio.db</span>
+        </div>
+        <div style="padding:22px; display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px;">
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:18px; background:var(--dh-bg-subtle);">
+                <h3 style="font-size:15px; font-weight:700; margin-bottom:6px;">1. NS Lock &amp; Intelligent DNS Routing</h3>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:14px;">
+                    When a domain has its nameservers locked, the CRM never modifies its NS: it detects the active NS (Cloudflare or Registrar) and pushes the DNS records (TXT, MX, A, CNAME) directly to the corresponding zone.
+                </p>
+                <button type="button" class="dh-btn dh-btn-dark" onclick="switchCrmView('view-domains')">Manage Locking per Domain</button>
+            </div>
+
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:18px; background:var(--dh-bg-subtle);">
+                <h3 style="font-size:15px; font-weight:700; margin-bottom:6px;">2. Omni-List Orchestrator (6/6)</h3>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:14px;">
+                    Adds the 6 <code>TXT @</code> verification records to the domain's active nameservers and syncs the prices across Afternic, SellerHub, Atom, Sedo, Dynadot, and Unstoppable.
+                </p>
+                <button type="button" class="dh-btn dh-btn-outline" onclick="switchCrmView('view-marketplaces')">Open the 6-Marketplace Matrix</button>
+            </div>
+
+            <div style="border:1px solid var(--dh-border); border-radius:12px; padding:18px; background:var(--dh-bg-subtle);">
+                <h3 style="font-size:15px; font-weight:700; margin-bottom:6px;">3. Sales Pages HTTPS &amp; Catch-All PurelyMail</h3>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:14px;">
+                    Configures the HTTPS Sales Landers and the 7 PurelyMail DNS records on all domains that are unlocked for DNS record editing.
+                </p>
+                <button type="button" class="dh-btn dh-btn-outline" onclick="openSettingsSubtab('settings-dns')">Configure Landers &amp; DNS</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================================
+         PHASE 8 : MULTI-CHANNEL ALERTS + SNAPSHOTS + WEEKLY REPORT
+         ========================================================================= -->
+    <div class="dh-card" style="margin-top:18px;">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18" style="color:var(--dh-orange-600);"><use href="#icon-bell"></use></svg>
+                <span>Multi-Channel Alerts, Snapshots &amp; Weekly Report</span>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-subtab-btn active" data-automations-tab="auto-alerts" onclick="switchAutomationsSubtab('auto-alerts', this)">Alert Channels</button>
+                <button type="button" class="dh-subtab-btn" data-automations-tab="auto-snapshots" onclick="switchAutomationsSubtab('auto-snapshots', this)">Snapshots &amp; Weekly Report</button>
+            </div>
+        </div>
+
+        <!-- PANEL : ALERT CHANNELS -->
+        <div id="auto-alerts" class="dh-automations-pane" style="padding:20px;">
+            <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:16px;">
+                Alerts (API errors, watchlist, weekly report) are distributed on the enabled channels.
+                Telegram stays active in parallel (<code>.env</code>). Webhook URLs are never returned in plain text by the API:
+                paste a new URL to replace it, or use &laquo;&nbsp;Remove&nbsp;&raquo; to disable a channel.
+            </p>
+            <div style="display:flex; flex-direction:column; gap:14px;">
+                <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px; background:var(--dh-bg-subtle);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+                        <div style="font-size:13.5px; font-weight:700;">
+                            Slack <span class="dh-badge dh-badge-pending" id="ac-slack-badge">Loading...</span>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="testAlertChannel('slack')">Test</button>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="removeAlertChannel('slack')" style="color:#b91c1c;">Remove</button>
+                        </div>
+                    </div>
+                    <input type="url" id="ac-slack-url" aria-label="New Slack webhook URL" class="dh-input" style="width:100%;" placeholder="https://hooks.slack.com/services/... (new URL)">
+                    <div id="ac-slack-status" style="font-size:11.5px; color:var(--dh-text-muted); margin-top:6px;">Loading configuration...</div>
+                </div>
+
+                <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px; background:var(--dh-bg-subtle);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+                        <div style="font-size:13.5px; font-weight:700;">
+                            Discord <span class="dh-badge dh-badge-pending" id="ac-discord-badge">Loading...</span>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="testAlertChannel('discord')">Test</button>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="removeAlertChannel('discord')" style="color:#b91c1c;">Remove</button>
+                        </div>
+                    </div>
+                    <input type="url" id="ac-discord-url" aria-label="New Discord webhook URL" class="dh-input" style="width:100%;" placeholder="https://discord.com/api/webhooks/... (new URL)">
+                    <div id="ac-discord-status" style="font-size:11.5px; color:var(--dh-text-muted); margin-top:6px;">Loading configuration...</div>
+                </div>
+
+                <div style="border:1px solid var(--dh-border); border-radius:10px; padding:14px; background:var(--dh-bg-subtle);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+                        <div style="font-size:13.5px; font-weight:700;">
+                            E-mail (SMTP PurelyMail) <span class="dh-badge dh-badge-pending" id="ac-email-badge">Loading...</span>
+                        </div>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="testAlertChannel('email')">Test</button>
+                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--dh-text-secondary); cursor:pointer; margin-bottom:10px;">
+                        <input type="checkbox" id="ac-email-enabled"> Enable the e-mail channel
+                    </label>
+                    <div class="dh-grid-2" style="gap:10px;">
+                        <div>
+                            <label for="ac-email-to" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Recipient</label>
+                            <input type="email" id="ac-email-to" aria-label="E-mail recipient of the alerts" class="dh-input" style="width:100%;" placeholder="buyer@example.com">
+                        </div>
+                        <div>
+                            <label for="ac-email-from" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Sender alias (portfolio domain)</label>
+                            <input type="email" id="ac-email-from" aria-label="SMTP sender alias" class="dh-input" style="width:100%;" placeholder="alerts@your-domain.com">
+                        </div>
+                    </div>
+                    <div id="ac-email-status" style="font-size:11.5px; color:var(--dh-text-muted); margin-top:8px;">Loading configuration...</div>
+                </div>
+            </div>
+            <div style="margin-top:16px; display:flex; gap:12px; align-items:center;">
+                <button type="button" class="dh-btn dh-btn-dark" onclick="saveAlertChannels()">
+                    <svg width="13" height="13"><use href="#icon-refresh"></use></svg>
+                    <span>Save Channels</span>
+                </button>
+                <span id="ac-save-status" style="font-size:12px;"></span>
+            </div>
+        </div>
+
+        <!-- PANEL : SNAPSHOTS & WEEKLY REPORT -->
+        <div id="auto-snapshots" class="dh-automations-pane" style="padding:20px; display:none;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="takePortfolioSnapshot()">Take a Snapshot</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="previewWeeklyReport()">Preview Weekly Report</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="sendWeeklyReport()">Send Weekly Report</button>
+                <span style="font-size:11.5px; color:var(--dh-text-muted);">Cron: daily snapshot 00:30 UTC &middot; weekly report Monday 08:00 UTC</span>
+            </div>
+            <div id="wr-preview-box" style="display:none; margin-bottom:16px;"></div>
+            <div class="dh-table-wrap">
+                <table class="dh-table">
+                    <thead>
+                        <tr>
+                            <th>Date (UTC)</th>
+                            <th>Type</th>
+                            <th>Domains</th>
+                            <th>Active</th>
+                            <th>Invested</th>
+                            <th>Ask Total</th>
+                            <th>Run-rate Renewals</th>
+                            <th>Sales Revenue</th>
+                            <th>Health</th>
+                            <th>&Delta; vs Prev.</th>
+                        </tr>
+                    </thead>
+                    <tbody id="snap-tbody">
+                        <tr><td colspan="10" style="text-align:center; padding:20px; color:var(--dh-text-muted);">Loading portfolio.db...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 4 : ANALYTICS, SALES & DNS AUDIT LOGS
+     ========================================================================= -->
+<section id="view-analytics" class="dh-view-section">
+    <!-- LIVE SERVER TERMINAL (app.py stdout / stderr / HTTP / Crons) -->
+    <div class="dh-card" id="dh-terminal-console-card" style="margin-bottom:18px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-blue-600);"><use href="#icon-analytics"></use></svg>
+                    <span>Live Server Terminal (app.py stdout / stderr / HTTP / Crons)</span>
+                </div>
+            </div>
+            <div class="dh-toolbar-controls">
+                <span class="dh-badge dh-badge-pending" id="term-stat-total">0 lines</span>
+                <span class="dh-badge dh-badge-amber" id="term-stat-warn">0 warnings</span>
+                <span class="dh-badge dh-badge-cf" id="term-stat-err">0 errors</span>
+                <select id="term-level-filter" aria-label="Terminal output level filter" class="dh-select" onchange="if(window.loadTerminalLogs)loadTerminalLogs()">
+                    <option value="ALL">All Output</option>
+                    <option value="ERROR">Errors &amp; Tracebacks Only</option>
+                    <option value="WARN">Warnings (4xx / Rate Limit)</option>
+                    <option value="HTTP">HTTP Traffic</option>
+                    <option value="CRON">Cron &amp; Sync Jobs</option>
+                    <option value="INFO">Info &amp; System</option>
+                </select>
+                <input type="text" id="term-search-input" aria-label="Filter terminal logs" class="dh-input" style="min-width:200px;" placeholder="Filter logs (domain, route, error)..." oninput="if(window.loadTerminalLogs)loadTerminalLogs()">
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" id="term-tail-btn" onclick="if(window.toggleTerminalLiveTail)toggleTerminalLiveTail()">Live Tail: OFF</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="if(window.loadTerminalLogs)loadTerminalLogs()">Refresh</button>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="if(window.clearTerminalLogs)clearTerminalLogs()">Clear</button>
+                <a href="/api/system/terminal-logs/download" class="dh-btn dh-btn-sm dh-btn-dark">Download .log</a>
+            </div>
+        </div>
+        <div id="dh-live-terminal-box" style="background:#070b14; color:#e2e8f0; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px; line-height:1.55; padding:16px 18px; max-height:440px; overflow-y:auto; border-top:1px solid rgba(255,255,255,0.08); white-space:pre-wrap; word-break:break-all;">Loading live terminal output from app.py...</div>
+        <div style="padding:10px 22px; font-size:11.5px; color:var(--dh-text-muted); background:var(--dh-bg-subtle); border-top:1px solid var(--dh-border);">
+            Source: in-memory worker ring buffer (max 2000 lines) + RotatingFileHandler (5 MB x 3) in logs/crm_app.log (all API keys and secrets automatically redacted).
+        </div>
+    </div>
+
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18"><use href="#icon-analytics"></use></svg>
+                <span>DNS &amp; Operations Audit Log (dns_audit_logs - portfolio.db)</span>
+            </div>
+            <button type="button" class="dh-btn dh-btn-outline" onclick="refreshAuditLogsView()">
+                <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                <span>Refresh</span>
+            </button>
+        </div>
+        <div class="dh-table-wrap">
+            <table class="dh-table">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>Domain</th>
+                        <th>Action Type</th>
+                        <th>Provider / Active NS</th>
+                        <th>Status</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody id="dh-full-audit-tbody">
+                    <tr>
+                        <td colspan="6" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading the dns_audit_logs journal...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 5 : NOTIFICATIONS & ALERTS
+     ========================================================================= -->
+<section id="view-notifications" class="dh-view-section">
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="18" height="18"><use href="#icon-bell"></use></svg>
+                <span>Dynamic Alerts Center (expiry_alerts, offers, assistant_actions)</span>
+            </div>
+        </div>
+        <div style="padding:20px;" id="dh-notifications-center-body">
+            <div style="color:var(--dh-text-muted);">Reading alerts from portfolio.db...</div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 6B : FINANCES & INSIGHTS (Phase 6B : financial ledger + analytics)
+     Sudos layout: /users/finances (Item, Amount, Platform, Type, Date)
+                    /users/insights (per TLD, sales revenue, renew fees...)
+     ========================================================================= -->
+<section id="view-finances" class="dh-view-section">
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-emerald-600);"><use href="#icon-database"></use></svg>
+                    <span>Finances &amp; Insights (portfolio.db)</span>
+                </div>
+                <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:2px;">
+                    Financial ledger (income / expenses by type &amp; platform) and portfolio insights
+                    (TLD / category / registrar distributions, sales timeline, 12-month expiry forecast).
+                </p>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="loadFinancesView()" title="Refresh Finances &amp; Insights">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </div>
+        <div style="padding:16px 22px;">
+            <style>
+                #fin-tabs .dh-subtab { font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; border:1px solid var(--dh-border); background:transparent; color:var(--dh-text-muted); cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+                #fin-tabs .dh-subtab.active { background:var(--dh-emerald-600); border-color:var(--dh-emerald-600); color:#fff; }
+                #fin-tabs .dh-subtab:hover:not(.active) { background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-main); }
+                .fin-kpi { font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:9px; background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-secondary); border:1px solid var(--dh-border); }
+                .fin-kpi strong { font-size:12.5px; }
+                .fin-card { border:1px solid var(--dh-border); border-radius:10px; padding:12px 14px; }
+                .fin-card h4 { margin:0 0 10px 0; font-size:12.5px; font-weight:800; color:var(--dh-text-main); text-transform:uppercase; letter-spacing:.04em; }
+                .fin-bar-row { display:flex; align-items:center; gap:8px; margin-bottom:7px; font-size:12px; }
+                .fin-bar-label { width:110px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dh-text-secondary); }
+                .fin-bar-track { flex:1; height:10px; background:var(--dh-bg-subtle, #f1f5f9); border-radius:5px; overflow:hidden; }
+                .fin-bar-fill { height:100%; border-radius:5px; background:var(--dh-emerald-500, #10b981); }
+                .fin-bar-val { width:110px; flex-shrink:0; text-align:right; color:var(--dh-text-muted); font-variant-numeric:tabular-nums; }
+                .fin-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+                .fin-table th { padding:9px 12px; text-align:left; background:var(--dh-bg-subtle); color:var(--dh-text-muted); font-size:11.5px; }
+                .fin-table td { padding:8px 12px; border-top:1px solid var(--dh-border); }
+                .fin-addrow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; padding:10px 12px; border:1px dashed var(--dh-border); border-radius:10px; }
+                .fin-monthcol { display:flex; flex-direction:column; gap:2px; }
+                .fin-monthbars { display:flex; align-items:flex-end; gap:3px; height:54px; }
+                .fin-mb { width:14px; border-radius:3px 3px 0 0; min-height:1px; }
+                .fin-mb-inc { background:var(--dh-emerald-500, #10b981); }
+                .fin-mb-exp { background:#f43f5e; }
+                .fin-monthlabel { font-size:9.5px; color:var(--dh-text-muted); text-align:center; }
+            </style>
+            <div id="fin-tabs" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+                <button type="button" class="dh-subtab active" data-fin-tab="ledger" onclick="switchFinancesTab('ledger', this)">Finance Ledger</button>
+                <button type="button" class="dh-subtab" data-fin-tab="insights" onclick="switchFinancesTab('insights', this)">Portfolio Insights</button>
+            </div>
+
+            <!-- ===== PANEL : FINANCE LEDGER (Sudos /users/finances) ===== -->
+            <div id="fin-panel-ledger">
+                <div class="fin-addrow">
+                    <input type="text" id="fin-new-item" class="dh-input" style="width:220px;" placeholder="Item (renewal, fee, tooling...)" aria-label="Ledger item">
+                    <input type="number" id="fin-new-amount" class="dh-input" style="width:130px;" placeholder="Amount USD" min="0" step="0.01" aria-label="Ledger amount">
+                    <select id="fin-new-type" class="dh-select" style="width:150px;" aria-label="Ledger type">
+                        <option value="Renew">Renew</option>
+                        <option value="Purchase">Purchase</option>
+                        <option value="Sale">Sale</option>
+                        <option value="Commission">Commission</option>
+                        <option value="Register">Register</option>
+                        <option value="Transfer">Transfer</option>
+                        <option value="Tooling">Tooling</option>
+                        <option value="Advertising">Advertising</option>
+                        <option value="Other">Other</option>
+                    </select>
+                    <select id="fin-new-direction" class="dh-select" style="width:120px;" aria-label="Ledger direction">
+                        <option value="expense">Expense</option>
+                        <option value="income">Income</option>
+                    </select>
+                    <select id="fin-new-platform" class="dh-select" style="width:150px;" aria-label="Ledger platform">
+                        <option value="">No platform</option>
+                        <option>Afternic</option>
+                        <option>Sedo</option>
+                        <option>Dan.com</option>
+                        <option>GoDaddy</option>
+                        <option>Atom</option>
+                        <option>Cloudflare</option>
+                        <option>PurelyMail</option>
+                        <option>Other</option>
+                    </select>
+                    <input type="text" id="fin-new-domain" class="dh-input" style="width:180px;" placeholder="Domain (optional)" aria-label="Ledger domain">
+                    <input type="date" id="fin-new-date" class="dh-input" style="width:150px;" aria-label="Ledger date">
+                    <input type="text" id="fin-new-notes" class="dh-input" style="flex:1; min-width:140px;" placeholder="Notes (optional)" aria-label="Ledger notes">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="finAddExpense()">
+                        <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                        <span>Add Finance</span>
+                    </button>
+                </div>
+                <div id="fin-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <select id="fin-filter-type" class="dh-select" onchange="loadFinancesLedger()" aria-label="Filter by type">
+                        <option value="">All types</option>
+                        <option>Sale</option><option>Purchase</option><option>Commission</option>
+                        <option>Register</option><option>Transfer</option><option>Renew</option>
+                        <option>Tooling</option><option>Advertising</option><option>Other</option>
+                    </select>
+                    <select id="fin-filter-direction" class="dh-select" onchange="loadFinancesLedger()" aria-label="Filter by source">
+                        <option value="">Income + Expense</option>
+                        <option value="expense">Expense</option>
+                        <option value="income">Income</option>
+                    </select>
+                    <select id="fin-filter-platform" class="dh-select" onchange="loadFinancesLedger()" aria-label="Filter by platform">
+                        <option value="">All platforms</option>
+                        <option>Afternic</option>
+                        <option>Sedo</option>
+                        <option>Dan.com</option>
+                        <option>GoDaddy</option>
+                        <option>Atom</option>
+                        <option>Cloudflare</option>
+                        <option>PurelyMail</option>
+                        <option>Other</option>
+                    </select>
+                    <input type="month" id="fin-filter-month" class="dh-input" style="width:150px;" onchange="loadFinancesLedger()" aria-label="Filter by month">
+                    <input type="search" id="fin-filter-search" aria-label="Search finances ledger" class="dh-input" style="flex:1; min-width:170px;" placeholder="Search item / domain / notes..." oninput="window._finSearchDebounce()">
+                </div>
+                <div class="fin-card" style="margin-bottom:12px;">
+                    <h4>Last 12 months — income vs expense</h4>
+                    <div id="fin-month-chart" style="display:flex; gap:8px; overflow-x:auto;"></div>
+                    <div style="display:flex; gap:14px; margin-top:8px; font-size:11px; color:var(--dh-text-muted);">
+                        <span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:var(--dh-emerald-500, #10b981); margin-right:4px;"></span>Income</span>
+                        <span><span style="display:inline-block; width:10px; height:10px; border-radius:2px; background:#f43f5e; margin-right:4px;"></span>Expense</span>
+                    </div>
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="fin-table" style="min-width:1000px;">
+                        <thead>
+                            <tr>
+                                <th>Item</th><th>Amount</th><th>Type</th><th>Source</th>
+                                <th>Platform</th><th>Domain</th><th>Date</th><th>Created</th><th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="fin-ledger-tbody">
+                            <tr><td colspan="9" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading finance records...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ===== PANEL : PORTFOLIO INSIGHTS (Sudos /users/insights) ===== -->
+            <div id="fin-panel-insights" style="display:none;">
+                <div id="fin-insight-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px;">
+                    <div class="fin-card">
+                        <h4>Domains per TLD</h4>
+                        <div id="fin-tld-bars"></div>
+                    </div>
+                    <div class="fin-card">
+                        <h4>Sales per month (revenue / net)</h4>
+                        <div id="fin-sales-timeline"></div>
+                    </div>
+                    <div class="fin-card">
+                        <h4>Categories</h4>
+                        <div id="fin-category-bars"></div>
+                    </div>
+                    <div class="fin-card">
+                        <h4>Registrars</h4>
+                        <div id="fin-registrar-bars"></div>
+                    </div>
+                    <div class="fin-card">
+                        <h4>Marketplace coverage</h4>
+                        <div id="fin-mp-bars"></div>
+                    </div>
+                    <div class="fin-card">
+                        <h4>12-month expiry forecast (renew cost)</h4>
+                        <div id="fin-expiry-bars"></div>
+                    </div>
+                </div>
+                <div class="fin-card" style="margin-top:12px;">
+                    <h4>Top traffic domains (views / leads 30d, Afternic)</h4>
+                    <div style="overflow-x:auto;">
+                        <table class="fin-table" style="min-width:760px;">
+                            <thead>
+                                <tr>
+                                    <th>Domain</th><th>Price</th><th>Views 30d</th><th>Leads 30d</th>
+                                    <th>Max offer</th><th>Mirrors</th><th>Decision</th>
+                                </tr>
+                            </thead>
+                            <tbody id="fin-traffic-tbody">
+                                <tr><td colspan="7" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading insights...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 5B : DEAL DESK (Phase 5B : Leads / Offers / Sales & Transfers / LTO / Comps)
+     Sudos layout: /users/leads, /users/transactions, /users/instalments
+     ========================================================================= -->
+<section id="view-deals" class="dh-view-section">
+    <div class="dh-card">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title">
+                    <svg width="18" height="18" style="color:var(--dh-emerald-600);"><use href="#icon-dollar"></use></svg>
+                    <span>Deal Desk - Sales Pipeline (Leads, Offers, Sales &amp; Installments)</span>
+                </div>
+                <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:2px;">
+                    Unified commercial pipeline of portfolio.db: buyer leads (Catch-All, marketplaces, manual), received offers,
+                    sales with commissions &amp; transfer tracking, LTO installment plans, and public market comps (NameBio / web).
+                </p>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="loadDealDeskOverview(); loadDealsTabContent(_ddActiveTabName())" title="Refresh the Deal Desk">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </div>
+        <div style="padding:16px 22px;">
+            <style>
+                #deal-desk-tabs .dh-subtab { font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; border:1px solid var(--dh-border); background:transparent; color:var(--dh-text-muted); cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+                #deal-desk-tabs .dh-subtab.active { background:var(--dh-emerald-600); border-color:var(--dh-emerald-600); color:#fff; }
+                #deal-desk-tabs .dh-subtab:hover:not(.active) { background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-main); }
+                #deal-desk-tabs .dh-dd-count { font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:8px; background:rgba(220,38,38,.12); color:#be123c; }
+                #deal-desk-tabs .dh-subtab.active .dh-dd-count { background:rgba(255,255,255,.22); color:#fff; }
+                .dh-dd-kpi { font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:9px; background:var(--dh-bg-subtle, #f8fafc); color:var(--dh-text-secondary); border:1px solid var(--dh-border); }
+                .dh-dd-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+                .dh-dd-table th { padding:9px 12px; text-align:left; background:var(--dh-bg-subtle); color:var(--dh-text-muted); font-size:11.5px; }
+                .dh-dd-table td { padding:8px 12px; border-top:1px solid var(--dh-border); }
+                .dh-dd-addrow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; padding:10px 12px; border:1px dashed var(--dh-border); border-radius:10px; }
+            </style>
+            <div id="deal-desk-tabs" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+                <button type="button" class="dh-subtab active" data-deals-tab="leads" onclick="switchDealsTab('leads', this)">Leads <span class="dh-dd-count" id="dd-count-leads">0</span></button>
+                <button type="button" class="dh-subtab" data-deals-tab="offers" onclick="switchDealsTab('offers', this)">Offers <span class="dh-dd-count" id="dd-count-offers">0</span></button>
+                <button type="button" class="dh-subtab" data-deals-tab="sales" onclick="switchDealsTab('sales', this)">Sales &amp; Transfers <span class="dh-dd-count" id="dd-count-sales">0</span></button>
+                <button type="button" class="dh-subtab" data-deals-tab="lto" onclick="switchDealsTab('lto', this)">LTO / Installments <span class="dh-dd-count" id="dd-count-lto">0</span></button>
+                <button type="button" class="dh-subtab" data-deals-tab="comps" onclick="switchDealsTab('comps', this)">Market Comps <span class="dh-dd-count" id="dd-count-comps">0</span></button>
+            </div>
+            <div id="dd-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+
+            <!-- ===== PANEL : LEADS (Sudos /users/leads : Buyer, Domain, Type, Message, Status, Date, Actions) ===== -->
+            <div id="dd-panel-leads">
+                <div class="dh-dd-addrow">
+                    <input type="text" id="dd-lead-new-domain" class="dh-input" style="width:190px;" placeholder="domain.com" aria-label="Lead domain">
+                    <input type="text" id="dd-lead-new-buyer" class="dh-input" style="width:150px;" placeholder="Buyer name" aria-label="Buyer name">
+                    <input type="text" id="dd-lead-new-email" class="dh-input" style="width:190px;" placeholder="buyer@email.com" aria-label="Buyer email">
+                    <input type="number" id="dd-lead-new-amount" class="dh-input" style="width:120px;" placeholder="Offer USD" min="0" aria-label="Offer amount">
+                    <input type="text" id="dd-lead-new-message" class="dh-input" style="flex:1; min-width:180px;" placeholder="Message (optional)" aria-label="Message">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="dealLeadAdd()">
+                        <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                        <span>Add Lead</span>
+                    </button>
+                </div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <select id="dd-lead-status-filter" class="dh-select" onchange="loadDealsLeads()" aria-label="Filter leads by status">
+                        <option value="">All statuses</option>
+                        <option>New</option><option>Contacted</option><option>Negotiating</option><option>Countered</option>
+                        <option>Accepted</option><option>Declined</option><option>Spam</option><option>Closed</option>
+                    </select>
+                    <select id="dd-lead-source-filter" class="dh-select" onchange="loadDealsLeads()" aria-label="Filter leads by source">
+                        <option value="">All sources</option>
+                        <option>manual</option><option>purelymail</option><option>afternic</option><option>sellerhub</option>
+                        <option value="unstoppable">Unstoppable Domains</option>
+                        <option>atom</option><option>sedo</option><option>lander</option><option>other</option>
+                    </select>
+                    <input type="search" id="dd-lead-search" aria-label="Search deals leads" class="dh-input" style="flex:1; min-width:180px;" placeholder="Search domain / buyer / message..." oninput="window._ddSearchDebounce('leads')">
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="dh-dd-table" style="min-width:1050px;">
+                        <thead>
+                            <tr>
+                                <th>Domain</th><th>Buyer</th><th>Source / Type</th><th>Message</th>
+                                <th>Offer</th><th>Counter</th><th>Status</th><th>Date</th><th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dd-leads-tbody">
+                            <tr><td colspan="9" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading leads...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ===== PANEL : OFFERS ===== -->
+            <div id="dd-panel-offers" style="display:none;">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <select id="dd-offer-status-filter" class="dh-select" onchange="loadDealsOffers()" aria-label="Filter offers by status">
+                        <option value="">All statuses</option>
+                        <option>New</option><option>Negotiating</option><option>Countered</option>
+                        <option>Accepted</option><option>Declined</option><option>Spam</option>
+                    </select>
+                    <input type="search" id="dd-offer-search" aria-label="Search deals offers" class="dh-input" style="flex:1; min-width:180px;" placeholder="Search domain / source / buyer..." oninput="window._ddSearchDebounce('offers')">
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="dh-dd-table" style="min-width:980px;">
+                        <thead>
+                            <tr>
+                                <th>Domain</th><th>Amount</th><th>Source</th><th>Buyer</th>
+                                <th>Status</th><th>Counter</th><th>Received</th><th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dd-offers-tbody">
+                            <tr><td colspan="8" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading offers...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ===== PANEL : SALES & TRANSFERS (Sudos /users/transactions : Price, Comm, Revenue, Cost, Net, Currency, Platform, Sold At) ===== -->
+            <div id="dd-panel-sales" style="display:none;">
+                <div id="dd-sales-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <input type="search" id="dd-sale-search" aria-label="Search deals sales" class="dh-input" style="flex:1; min-width:180px;" placeholder="Search domain / platform / buyer..." oninput="window._ddSearchDebounce('sales')">
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="dh-dd-table" style="min-width:1180px;">
+                        <thead>
+                            <tr>
+                                <th>Domain</th><th>Price</th><th>Comm</th><th>Revenue</th><th>Cost</th><th>Net</th>
+                                <th>Currency</th><th>Platform</th><th>Buyer</th><th>Sold At</th><th>Transfer</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dd-sales-tbody">
+                            <tr><td colspan="11" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading sales...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ===== PANEL : LTO / INSTALLMENTS (Sudos /users/instalments : Total, Paid, Per mon, Months, Status, Finish, Next Pay, Start at) ===== -->
+            <div id="dd-panel-lto" style="display:none;">
+                <div class="dh-dd-addrow">
+                    <input type="text" id="dd-lto-new-domain" class="dh-input" style="width:190px;" placeholder="domain.com" aria-label="LTO domain">
+                    <input type="text" id="dd-lto-new-buyer" class="dh-input" style="width:150px;" placeholder="Buyer name" aria-label="LTO buyer">
+                    <input type="number" id="dd-lto-new-total" class="dh-input" style="width:120px;" placeholder="Total USD" min="0" aria-label="LTO total">
+                    <input type="number" id="dd-lto-new-months" class="dh-input" style="width:110px;" placeholder="Months" min="1" max="60" value="12" aria-label="LTO months">
+                    <input type="number" id="dd-lto-new-comm" class="dh-input" style="width:130px;" placeholder="Commission %" min="0" max="100" step="0.5" aria-label="LTO commission rate">
+                    <input type="date" id="dd-lto-new-final" class="dh-input" style="width:160px;" title="Final transfer date" aria-label="Final transfer date">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="dealLtoAdd()">
+                        <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                        <span>Create Plan</span>
+                    </button>
+                </div>
+                <div id="dd-lto-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+                    <select id="dd-lto-status-filter" class="dh-select" onchange="loadDealsLto()" aria-label="Filter plans by status">
+                        <option value="">All statuses</option>
+                        <option value="active">Active</option>
+                        <option value="completed">Completed</option>
+                        <option value="defaulted">Defaulted</option>
+                    </select>
+                    <label style="font-size:12px; color:var(--dh-text-secondary); display:flex; align-items:center; gap:6px;">
+                        <input type="checkbox" id="dd-lto-finished-cb" onchange="loadDealsLto()"> Finished only
+                    </label>
+                    <input type="search" id="dd-lto-search" aria-label="Search deals LTO plans" class="dh-input" style="flex:1; min-width:180px;" placeholder="Search domain / buyer..." oninput="window._ddSearchDebounce('lto')">
+                </div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="dh-dd-table" style="min-width:1100px;">
+                        <thead>
+                            <tr>
+                                <th>Domain</th><th>Total</th><th>Paid</th><th>Per mon</th><th>Months</th><th>Status</th>
+                                <th>Finish</th><th>Next Pay</th><th>Start at</th><th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dd-lto-tbody">
+                            <tr><td colspan="10" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading installment plans...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ===== PANEL : MARKET COMPS (NameBio / web - ventes publiques) ===== -->
+            <div id="dd-panel-comps" style="display:none;">
+                <div class="dh-dd-addrow">
+                    <input type="text" id="dd-comp-new-domain" class="dh-input" style="width:200px;" placeholder="sold-domain.com" aria-label="Comp domain">
+                    <input type="number" id="dd-comp-new-price" class="dh-input" style="width:130px;" placeholder="Sale price USD" min="1" aria-label="Comp price">
+                    <input type="text" id="dd-comp-new-platform" class="dh-input" style="width:150px;" placeholder="Platform (Sedo, Atom...)" aria-label="Comp platform">
+                    <select id="dd-comp-new-source" class="dh-select" style="width:130px;" aria-label="Comp source">
+                        <option value="namebio">NameBio</option>
+                        <option value="web">Web</option>
+                    </select>
+                    <input type="text" id="dd-comp-new-domainer" class="dh-input" style="width:150px;" placeholder="Domainer (optional)" aria-label="Comp domainer">
+                    <input type="text" id="dd-comp-new-notes" class="dh-input" style="flex:1; min-width:140px;" placeholder="Notes (optional)" aria-label="Comp notes">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="dealCompAdd()">
+                        <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                        <span>Add Comp</span>
+                    </button>
+                    <a href="/api/market_sales/export_csv" class="dh-btn dh-btn-sm dh-btn-outline">
+                        <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                        <span>Export CSV</span>
+                    </a>
+                </div>
+                <div id="dd-comps-kpis" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+                <div style="border:1px solid var(--dh-border); border-radius:10px; overflow-x:auto;">
+                    <table class="dh-dd-table" style="min-width:980px;">
+                        <thead>
+                            <tr>
+                                <th>Domain</th><th>Price</th><th>Platform</th><th>Source</th><th>Domainer</th><th>Notes</th><th>Date</th><th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dd-comps-tbody">
+                            <tr><td colspan="8" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading market comps...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- =========================================================================
+     VIEW 6 : PURELYMAIL CATCH-ALL INBOX & INVESTOR DEAL DESK
+     ========================================================================= -->
+<section id="view-inbox" class="dh-view-section">
+    <div class="dh-card" style="margin-bottom:18px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title" style="font-size:17px;">
+                    <svg width="19" height="19" style="color:var(--dh-emerald-600);"><use href="#icon-mail"></use></svg>
+                    <span>Catch-All Domain Inbox &amp; Investor Deal Desk</span>
+                    <span class="dh-badge dh-badge-listed" id="inbox-active-account-badge">PurelyMail IMAP/SMTP SSL</span>
+                    <span class="dh-badge" id="inbox-mail-provider-badge" style="background:var(--dh-bg-subtle); color:var(--dh-text-secondary); border:1px solid var(--dh-border);" title="Mail transport used for this view (selected account — switch with the Mail account selector)">Mail provider: PurelyMail</span>
+                </div>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-top:3px;">
+                    Centralized reception of Catch-All emails from all your domains into your PurelyMail inbox, automatic domain detection in <code>portfolio.db</code>, and direct replies on behalf of the domain (<code>From: sales@domain.com</code>).
+                </p>
+            </div>
+
+            <div class="dh-toolbar-controls">
+                <select id="inbox-domain-filter" aria-label="Filter inbox by domain" class="dh-select" onchange="loadPurelymailInbox()">
+                    <option value="">All domains (portfolio.db)</option>
+                </select>
+
+                <select id="inbox-mode-filter" aria-label="Filter inbox by read status" class="dh-select" onchange="loadPurelymailInbox()">
+                    <option value="all">All emails</option>
+                    <option value="unread">Unread only</option>
+                    <option value="portfolio">portfolio.db domains only</option>
+                </select>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="openNewCatchallCompose()">
+                    <svg width="14" height="14"><use href="#icon-plus"></use></svg>
+                    <span>New Message</span>
+                </button>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="syncAllCatchallToPurelymailInbox()" title="Point all Catch-All rules to your internal PurelyMail inbox">
+                    <svg width="14" height="14"><use href="#icon-shield"></use></svg>
+                    <span>Unify Catch-All</span>
+                </button>
+
+                <button type="button" class="dh-btn dh-btn-dark" onclick="loadPurelymailInbox()">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Refresh Inbox</span>
+                </button>
+
+                <a href="https://inbox.purelymail.com/" target="_blank" rel="noopener noreferrer" class="dh-btn dh-btn-outline" title="Open the PurelyMail Roundcube interface in a new tab">
+                    <span>External Webmail</span>
+                </a>
+
+                <button type="button" class="dh-btn dh-btn-outline" onclick="openMailTransportSettings()" title="Configure the SMTP / IMAP mail transport (PurelyMail or custom provider: Zoho, Gmail, OVH...)">
+                    <svg width="14" height="14"><use href="#icon-settings"></use></svg>
+                    <span>SMTP / IMAP Settings</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Mail account selector: each account has its own read/send section
+             (badges + list + composer), selectable in the UI without touching .env
+             or restarting the server. -->
+        <div style="display:flex; align-items:center; gap:10px; padding:12px 18px; border-top:1px solid var(--dh-border); flex-wrap:wrap;">
+            <span style="font-size:11.5px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dh-text-muted);">Mail account</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="inbox-provider-btn-custom" class="dh-btn dh-btn-sm dh-btn-outline" onclick="selectInboxProvider('custom')" title="Read, reply and send via the custom SMTP/IMAP transport">
+                    Custom SMTP/IMAP <span id="inbox-provider-acc-custom" style="font-weight:500; opacity:.75;"></span>
+                </button>
+                <button type="button" id="inbox-provider-btn-purelymail" class="dh-btn dh-btn-sm dh-btn-outline" onclick="selectInboxProvider('purelymail')" title="Read, reply and send via the PurelyMail transport">
+                    PurelyMail <span id="inbox-provider-acc-purelymail" style="font-weight:500; opacity:.75;"></span>
+                </button>
+            </div>
+            <span style="font-size:11.5px; color:var(--dh-text-muted);">
+                Pick an account: its inbox, message reader and SMTP sending all use that transport.
+            </span>
+        </div>
+    </div>
+
+    <!-- SPLIT VIEW : MESSAGE LIST ON THE LEFT + READER & COMPOSER ON THE RIGHT -->
+    <div class="dh-grid-inbox" style="align-items:start;">
+        <!-- LEFT COLUMN : LIST OF RECEIVED / SENT EMAILS -->
+        <div class="dh-card" style="margin-bottom:0;">
+            <div class="dh-card-header" style="padding:14px 18px;">
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <button type="button" id="inbox-folder-btn-inbox" class="dh-btn dh-btn-sm dh-btn-dark" onclick="switchInboxFolder('inbox')">
+                        Inbox <span class="dh-badge dh-badge-listed" id="inbox-folder-inbox-count">0</span>
+                    </button>
+                    <button type="button" id="inbox-folder-btn-sent" class="dh-btn dh-btn-sm dh-btn-outline" onclick="switchInboxFolder('sent')">
+                        Sent <span class="dh-badge dh-badge-pending" id="inbox-folder-sent-count">0</span>
+                    </button>
+                </div>
+                <span class="dh-badge dh-badge-pending" id="inbox-list-count-badge">0 message(s)</span>
+            </div>
+            <div id="inbox-messages-list" style="max-height:660px; overflow-y:auto;">
+                <div style="padding:28px 18px; text-align:center; color:var(--dh-text-muted); font-size:13px;">
+                    Click "Refresh Inbox" to load the emails from your selected mail account.
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT COLUMN : READER, PORTFOLIO.DB DEAL DESK & SMTP REPLY -->
+        <div class="dh-card" style="margin-bottom:0;">
+            <!-- Financial banner for the domain detected in portfolio.db -->
+            <div id="inbox-domain-deal-strip" style="display:none; padding:14px 20px; background:#ecfdf5; border-bottom:1px solid #a7f3d0; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+                <div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span class="dh-badge dh-badge-listed" id="inbox-deal-domain-name">domain.com</span>
+                        <span style="font-size:12.5px; font-weight:700; color:#065f46;" id="inbox-deal-prices-summary">BIN: - · Floor: - · Min: -</span>
+                    </div>
+                    <div style="font-size:11.5px; color:#047857; margin-top:2px;" id="inbox-deal-recipient-info">Detected Catch-All recipient</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <input type="number" id="inbox-offer-amount-input" aria-label="Offer amount in US dollars" class="dh-input" style="width:130px; height:32px;" placeholder="Offer received ($)" min="1" step="10">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="recordOfferFromInboxEmail()">
+                        Record in offers (portfolio.db)
+                    </button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="inspectCurrentInboxDomain()">
+                        Inspect Domain
+                    </button>
+                </div>
+            </div>
+
+            <!-- Content of the Selected Email -->
+            <div id="inbox-message-viewer" style="padding:20px 22px; border-bottom:1px solid var(--dh-border);">
+                <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px;">
+                    <div>
+                        <h3 id="inbox-detail-subject" style="font-size:16px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">
+                            Select an email from the list on the left
+                        </h3>
+                        <div id="inbox-detail-meta" style="font-size:12px; color:var(--dh-text-secondary);">
+                            The From and To headers and the message body will appear here.
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" id="inbox-followup-btn" style="display:none;" onclick="followUpInboxMessage()" title="Pre-fill the composer with this thread">
+                            <svg width="14" height="14"><use href="#icon-send"></use></svg>
+                            <span>Follow-Up</span>
+                        </button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" id="inbox-delete-btn" style="display:none; color:var(--dh-rose-600); border-color:#fecdd3;" onclick="deleteCurrentInboxMessage()">
+                            Delete
+                        </button>
+                    </div>
+                </div>
+                <div id="inbox-detail-body" style="background:var(--dh-bg-subtle); border:1px solid var(--dh-border); border-radius:10px; padding:16px; font-size:13px; line-height:1.6; color:var(--dh-text-main); white-space:pre-wrap; max-height:260px; overflow-y:auto;">
+                    No message selected.
+                </div>
+            </div>
+
+            <!-- Reply Composer / SMTP Send on behalf of the Domain -->
+            <div style="padding:18px 22px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                    <span style="font-size:13.5px; font-weight:700; color:var(--dh-text-main);" id="inbox-composer-title">
+                        Reply / Send on behalf of the Domain (SMTP SSL)
+                    </span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="insertInboxDealSnippet('bin')">+ Buy Now Price</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="insertInboxDealSnippet('floor')">+ Floor Counter-Offer</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="insertInboxDealSnippet('checkout')">+ Checkout Links (SellerHub / Sedo)</button>
+                    </div>
+                </div>
+
+                <input type="hidden" id="inbox-reply-in-reply-to">
+                <input type="hidden" id="inbox-reply-references">
+                <input type="hidden" id="inbox-current-uid">
+                <input type="hidden" id="inbox-current-domain">
+                <input type="hidden" id="inbox-current-domain-id">
+
+                <div class="dh-grid-2" style="gap:12px; margin-bottom:10px;">
+                    <div>
+                        <label for="inbox-reply-from" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">
+                            From (Domain alias visible to the buyer)
+                        </label>
+                        <input type="email" id="inbox-reply-from" aria-label="Reply from email (domain alias)" class="dh-input" style="width:100%;" placeholder="e.g. sales@your-domain.com">
+                    </div>
+                    <div>
+                        <label for="inbox-reply-to" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">
+                            To (Recipient / Buyer)
+                        </label>
+                        <input type="email" id="inbox-reply-to" aria-label="Reply to email" class="dh-input" style="width:100%;" placeholder="e.g. buyer@company.com">
+                    </div>
+                </div>
+
+                <div style="margin-bottom:10px;">
+                    <label for="inbox-reply-subject" style="display:block; font-size:11px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Subject</label>
+                    <input type="text" id="inbox-reply-subject" aria-label="Reply subject" class="dh-input" style="width:100%;" placeholder="Re: Domain Inquiry">
+                </div>
+
+                <div style="margin-bottom:12px;">
+                    <textarea id="inbox-reply-body" aria-label="Reply message body" class="dh-input" rows="6" style="width:100%; height:auto; padding:12px; font-family:inherit; line-height:1.5;" placeholder="Compose your reply here, or use the quick-insert buttons above..."></textarea>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:11.5px; color:var(--dh-text-muted);">
+                        The buyer will only see the domain address in From and Reply-To.
+                    </span>
+                    <button type="button" class="dh-btn dh-btn-emerald" id="inbox-send-btn" onclick="sendPurelymailReply()">
+                        <svg width="14" height="14"><use href="#icon-send"></use></svg>
+                        <span id="inbox-send-btn-label">Send via PurelyMail SMTP</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>

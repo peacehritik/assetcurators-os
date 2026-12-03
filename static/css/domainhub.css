@@ -1,0 +1,2234 @@
+:root {
+    --dh-navy-950: #070b14;
+    --dh-navy-900: #0b1120;
+    --dh-navy-800: #111827;
+    --dh-navy-700: #1e293b;
+    --dh-navy-600: #334155;
+    --dh-bg-workspace: #f4f7fb;
+    --dh-bg-card: #ffffff;
+    --dh-bg-subtle: #f8fafc;
+    --dh-border: #e2e8f0;
+    --dh-border-strong: #cbd5e1;
+    --dh-text-main: #0f172a;
+    --dh-text-secondary: #475569;
+    --dh-text-muted: #64748b;
+    --dh-text-light: #94a3b8;
+    --dh-emerald-500: #10b981;
+    --dh-emerald-600: #047857;
+    --dh-emerald-50: #ecfdf5;
+    --dh-emerald-100: #d1fae5;
+    --dh-blue-500: #3b82f6;
+    --dh-blue-600: #2563eb;
+    --dh-blue-50: #eff6ff;
+    --dh-blue-100: #dbeafe;
+    --dh-purple-500: #8b5cf6;
+    --dh-purple-600: #7c3aed;
+    --dh-purple-50: #f5f3ff;
+    --dh-purple-100: #ede9fe;
+    --dh-amber-500: #f59e0b;
+    --dh-amber-600: #b45309;
+    --dh-amber-50: #fffbeb;
+    --dh-amber-100: #fef3c7;
+    --dh-rose-500: #f43f5e;
+    --dh-rose-600: #be123c;
+    --dh-rose-50: #fff1f2;
+    --dh-rose-100: #ffe4e6;
+    --dh-cyan-500: #06b6d4;
+    --dh-cyan-600: #0891b2;
+    --dh-cyan-50: #ecfeff;
+    --dh-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --dh-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.03);
+    --dh-shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+    --dh-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14);
+    --dh-radius-sm: 8px;
+    --dh-radius-md: 12px;
+    --dh-radius-lg: 16px;
+    --dh-radius-xl: 20px;
+    --dh-sidebar-width: 260px;
+    --dh-header-height: 68px;
+    --dh-red-600: var(--dh-rose-600);
+    --dh-orange-600: #ea580c;
+    --dh-emerald-200: #a7f3d0;
+    --dh-emerald-800: #065f46;
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html {
+    font-size: 14px;
+    scroll-behavior: smooth;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--dh-bg-workspace);
+    color: var(--dh-text-main);
+    line-height: 1.5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* ==========================================================================
+   1. SHELL LAYOUT (SIDEBAR + MAIN COLUMN + FOOTER)
+   ========================================================================== */
+.dh-app-shell {
+    display: flex;
+    flex: 1;
+    min-height: calc(100vh - 220px);
+}
+
+.dh-sidebar {
+    width: var(--dh-sidebar-width);
+    min-width: var(--dh-sidebar-width);
+    background: linear-gradient(180deg, var(--dh-navy-900) 0%, var(--dh-navy-950) 100%);
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    z-index: 40;
+    user-select: none;
+}
+
+.dh-main-wrapper {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--dh-bg-workspace);
+}
+
+.dh-workspace {
+    flex: 1;
+    padding: 24px 28px 40px;
+    max-width: 1600px;
+    width: 100%;
+    margin: 0 auto;
+}
+
+/* ==========================================================================
+   2. SIDEBAR NAVIGATION
+   ========================================================================== */
+.dh-brand-box {
+    height: var(--dh-header-height);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    text-decoration: none;
+    color: #ffffff;
+    flex-shrink: 0;
+}
+
+.dh-brand-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+    flex-shrink: 0;
+}
+
+.dh-brand-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+}
+
+.dh-brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    color: #ffffff;
+}
+
+.dh-brand-sub {
+    font-size: 11px;
+    color: var(--dh-text-light);
+    font-weight: 500;
+}
+
+.dh-sidebar-nav {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.dh-sidebar-nav::-webkit-scrollbar {
+    width: 6px;
+}
+
+.dh-sidebar-nav::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+}
+
+.dh-nav-section-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    /* UX-F04 (BATCH-R5): #94a3b8 on the navy-950 sidebar stop = 7.7:1 (WCAG AA
+       for normal text; the previous #64748b measured 4.1:1). */
+    color: #94a3b8;
+    padding: 8px 12px 4px;
+}
+
+.dh-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    color: #cbd5e1;
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.dh-nav-item-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+}
+
+.dh-nav-icon {
+    width: 18px;
+    height: 18px;
+    color: #94a3b8;
+    flex-shrink: 0;
+    transition: color 0.15s ease;
+}
+
+.dh-nav-item:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
+}
+
+.dh-nav-item:hover .dh-nav-icon {
+    color: #e2e8f0;
+}
+
+.dh-nav-item.active {
+    background: linear-gradient(90deg, rgba(16, 185, 129, 0.18) 0%, rgba(16, 185, 129, 0.05) 100%);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.dh-nav-item.active .dh-nav-icon {
+    color: var(--dh-emerald-500);
+}
+
+.dh-nav-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    line-height: 1.3;
+}
+
+.dh-nav-badge-slate {
+    background-color: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+}
+
+.dh-nav-badge-emerald {
+    background-color: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+}
+
+.dh-nav-badge-purple {
+    background-color: rgba(139, 92, 246, 0.25);
+    color: #c4b5fd;
+}
+
+.dh-nav-badge-rose {
+    background-color: var(--dh-rose-600);
+    color: #ffffff;
+}
+
+/* Sidebar Bottom Callout Card */
+.dh-sidebar-callout {
+    flex-shrink: 0;
+    margin: 8px 12px 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(30, 41, 59, 0.9) 0%, rgba(15, 23, 42, 0.95) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    text-align: center;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+
+.dh-callout-icon-wrap {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: rgba(16, 185, 129, 0.15);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    color: #34d399;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 8px;
+}
+
+.dh-callout-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 4px;
+}
+
+.dh-callout-desc {
+    font-size: 11.5px;
+    color: #94a3b8;
+    margin-bottom: 10px;
+    line-height: 1.4;
+}
+
+.dh-btn-callout {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    padding: 9px 14px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #10b981 0%, #059669 100%);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dh-btn-callout:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.45);
+}
+
+/* ==========================================================================
+   3. TOP COMMAND HEADER
+   ========================================================================== */
+.dh-header {
+    height: var(--dh-header-height);
+    background-color: var(--dh-navy-900);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 0 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    position: sticky;
+    top: 0;
+    z-index: 35;
+}
+
+.dh-header-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex: 1;
+    max-width: 540px;
+}
+
+.dh-mobile-menu-btn {
+    display: none;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.dh-search-box {
+    position: relative;
+    width: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.dh-search-icon {
+    position: absolute;
+    left: 14px;
+    width: 16px;
+    height: 16px;
+    color: #94a3b8;
+    pointer-events: none;
+}
+
+.dh-search-input {
+    width: 100%;
+    height: 40px;
+    padding: 0 58px 0 40px;
+    background-color: rgba(30, 41, 59, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+    color: #ffffff;
+    font-size: 13px;
+    outline: none;
+    transition: all 0.15s ease;
+}
+
+.dh-search-input::placeholder {
+    color: #94a3b8;
+}
+
+.dh-search-input:focus {
+    background-color: rgba(30, 41, 59, 0.95);
+    border-color: var(--dh-emerald-500);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+.dh-search-kbd {
+    position: absolute;
+    right: 10px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    background-color: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+.dh-header-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.dh-system-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background-color: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    color: #34d399;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.dh-system-pill:hover {
+    background-color: rgba(16, 185, 129, 0.22);
+}
+
+.dh-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: #10b981;
+    box-shadow: 0 0 8px #10b981;
+}
+
+.dh-status-dot.amber {
+    background-color: #f59e0b;
+    box-shadow: 0 0 8px #f59e0b;
+}
+
+.dh-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background-color: rgba(30, 41, 59, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #cbd5e1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.dh-icon-btn:hover {
+    background-color: rgba(51, 65, 85, 0.8);
+    color: #ffffff;
+}
+
+.dh-notif-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: var(--dh-rose-600);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--dh-navy-900);
+}
+
+.dh-profile-trigger {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 10px 5px 6px;
+    border-radius: 999px;
+    background-color: rgba(30, 41, 59, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #f8fafc;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.dh-profile-trigger:hover {
+    background-color: rgba(51, 65, 85, 0.85);
+}
+
+.dh-avatar-circle {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dh-profile-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+
+/* Header Dropdown Menus */
+.dh-dropdown-wrap {
+    position: relative;
+}
+
+.dh-dropdown-menu {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 320px;
+    background-color: #ffffff;
+    border: 1px solid var(--dh-border);
+    border-radius: 12px;
+    box-shadow: var(--dh-shadow-lg);
+    padding: 8px;
+    display: none;
+    z-index: 60;
+    color: var(--dh-text-main);
+}
+
+.dh-dropdown-menu.open {
+    display: block;
+}
+
+.dh-dropdown-header {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--dh-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--dh-text-main);
+}
+
+.dh-dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--dh-text-secondary);
+    text-decoration: none;
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+}
+
+.dh-dropdown-item:hover {
+    background-color: var(--dh-bg-subtle);
+    color: var(--dh-text-main);
+}
+
+.dh-dropdown-item.danger {
+    color: var(--dh-rose-600);
+}
+
+.dh-dropdown-item.danger:hover {
+    background-color: var(--dh-rose-50);
+}
+
+/* ==========================================================================
+   4. HERO BANNER (DASHBOARD TOP)
+   ========================================================================== */
+.dh-hero-banner {
+    background: radial-gradient(circle at 82% 45%, rgba(16, 185, 129, 0.22) 0%, rgba(6, 182, 212, 0.12) 35%, transparent 65%),
+                linear-gradient(125deg, #070d19 0%, #0d1b2a 55%, #0a2229 100%);
+    border-radius: var(--dh-radius-xl);
+    padding: 32px 36px;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 28px;
+    margin-bottom: 22px;
+    border: 1px solid rgba(16, 185, 129, 0.22);
+    box-shadow: 0 10px 30px rgba(7, 11, 20, 0.16);
+    position: relative;
+    overflow: hidden;
+}
+
+.dh-hero-content {
+    max-width: 580px;
+    z-index: 2;
+}
+
+.dh-hero-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background-color: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.4);
+    color: #34d399;
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 14px;
+}
+
+.dh-hero-title {
+    font-size: 32px;
+    font-weight: 800;
+    line-height: 1.18;
+    letter-spacing: -0.6px;
+    margin-bottom: 12px;
+    color: #ffffff;
+}
+
+.dh-hero-title span {
+    color: #10b981;
+}
+
+.dh-hero-subtitle {
+    font-size: 14.5px;
+    color: #cbd5e1;
+    margin-bottom: 22px;
+    line-height: 1.55;
+}
+
+.dh-hero-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.dh-btn-emerald {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 22px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #10b981 0%, #059669 100%);
+    color: #ffffff;
+    font-size: 13.5px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+    text-decoration: none;
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+    transition: all 0.15s ease;
+}
+
+.dh-btn-emerald:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(16, 185, 129, 0.5);
+}
+
+.dh-btn-ghost-dark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #f8fafc;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.15s ease;
+}
+
+.dh-btn-ghost-dark:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.dh-hero-visual {
+    position: relative;
+    width: 370px;
+    height: 195px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+}
+
+/* ==========================================================================
+   5. 4 KPI METRIC CARDS WITH SPARKLINES
+   ========================================================================== */
+.dh-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+    margin-bottom: 22px;
+}
+
+.dh-kpi-card {
+    background-color: var(--dh-bg-card);
+    border: 1px solid var(--dh-border);
+    border-radius: var(--dh-radius-lg);
+    padding: 18px 20px 14px;
+    box-shadow: var(--dh-shadow-sm);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.dh-kpi-card:hover {
+    border-color: var(--dh-border-strong);
+    transform: translateY(-1px);
+}
+
+.dh-kpi-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    margin-bottom: 10px;
+}
+
+.dh-kpi-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.dh-kpi-icon.blue {
+    background-color: var(--dh-blue-50);
+    color: var(--dh-blue-600);
+    border: 1px solid var(--dh-blue-100);
+}
+
+.dh-kpi-icon.emerald {
+    background-color: var(--dh-emerald-50);
+    color: var(--dh-emerald-600);
+    border: 1px solid var(--dh-emerald-100);
+}
+
+.dh-kpi-icon.purple {
+    background-color: var(--dh-purple-50);
+    color: var(--dh-purple-600);
+    border: 1px solid var(--dh-purple-100);
+}
+
+.dh-kpi-icon.amber {
+    background-color: var(--dh-amber-50);
+    color: var(--dh-amber-600);
+    border: 1px solid var(--dh-amber-100);
+}
+
+.dh-kpi-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.dh-kpi-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--dh-text-muted);
+    margin-bottom: 2px;
+}
+
+.dh-kpi-value-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dh-kpi-value {
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--dh-text-main);
+    letter-spacing: -0.5px;
+}
+
+.dh-kpi-delta {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--dh-emerald-600);
+}
+
+.dh-kpi-subtext {
+    font-size: 11px;
+    color: var(--dh-text-muted);
+    margin-top: 2px;
+}
+
+.dh-kpi-sparkline {
+    width: 100%;
+    height: 38px;
+    margin-top: 4px;
+}
+
+/* ==========================================================================
+   6. CARDS, TABLES & FILTERS (INVESTOR PORTFOLIO TABLE)
+   ========================================================================== */
+.dh-card {
+    background-color: var(--dh-bg-card);
+    border: 1px solid var(--dh-border);
+    border-radius: var(--dh-radius-lg);
+    box-shadow: var(--dh-shadow-sm);
+    margin-bottom: 22px;
+    overflow: hidden;
+}
+
+.dh-card-header {
+    padding: 18px 22px;
+    border-bottom: 1px solid var(--dh-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.dh-card-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--dh-text-main);
+}
+
+.dh-toolbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.dh-select, .dh-input {
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--dh-border);
+    border-radius: 8px;
+    background-color: #ffffff;
+    color: var(--dh-text-main);
+    font-size: 12.5px;
+    font-weight: 500;
+    outline: none;
+    transition: border-color 0.15s ease;
+}
+
+/* A textarea is not a 36px input (Domain Combiner crush bug). */
+textarea.dh-input {
+    height: auto;
+    min-height: 110px;
+    padding: 10px 12px;
+    line-height: 1.55;
+}
+
+/* Domain Combiner: 220px word banks + 1-column grid below 768px.
+   (element+class selector to win on specificity over textarea.dh-input) */
+textarea.dh-combiner-textarea {
+    min-height: 220px;
+}
+
+.dh-combiner-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+
+@media (max-width: 768px) {
+    .dh-combiner-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.dh-select:focus, .dh-input:focus {
+    border-color: var(--dh-navy-900);
+}
+
+.dh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 15px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+    text-decoration: none;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.dh-btn-dark {
+    background-color: var(--dh-navy-900);
+    color: #ffffff;
+}
+
+.dh-btn-dark:hover {
+    background-color: var(--dh-navy-700);
+}
+
+.dh-btn-outline {
+    background-color: #ffffff;
+    border-color: var(--dh-border);
+    color: var(--dh-text-secondary);
+}
+
+.dh-btn-outline:hover {
+    background-color: var(--dh-bg-subtle);
+    border-color: var(--dh-border-strong);
+    color: var(--dh-text-main);
+}
+
+.dh-btn-sm {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 7px;
+}
+
+.dh-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+/* NS Lock table (tab 2): scrollable viewport (max 540px) + sticky thead. */
+.dh-nslock-wrap {
+    max-height: 540px;
+    overflow-y: auto;
+    overflow-x: auto;
+}
+.dh-nslock-wrap .dh-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+/* TXT table (tab 3): zero horizontal scroll - fixed columns that
+   fit the width, fluid inputs (no rigid width that overflows). */
+.dh-txt-wrap {
+    overflow-x: hidden;
+}
+.dh-txt-wrap .dh-table {
+    table-layout: fixed;
+    width: 100%;
+}
+.dh-txt-wrap .dh-input {
+    width: 100% !important;
+    box-sizing: border-box;
+}
+
+.dh-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+}
+
+.dh-table th {
+    padding: 12px 16px;
+    background-color: var(--dh-bg-subtle);
+    border-bottom: 1px solid var(--dh-border);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--dh-text-muted);
+    white-space: nowrap;
+}
+
+.dh-table td {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--dh-border);
+    font-size: 13.5px;
+    color: var(--dh-text-main);
+    vertical-align: middle;
+}
+
+.dh-table tbody tr:hover {
+    background-color: #f8fafc;
+}
+
+.dh-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.dh-domain-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dh-domain-name {
+    font-weight: 700;
+    color: var(--dh-text-main);
+    text-decoration: none;
+}
+
+.dh-domain-name:hover {
+    color: var(--dh-blue-600);
+}
+
+/* Status Pills */
+.dh-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dh-badge-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+}
+
+.dh-badge-listed {
+    background-color: var(--dh-emerald-50);
+    color: var(--dh-emerald-800);
+    border: 1px solid var(--dh-emerald-100);
+}
+
+.dh-badge-listed .dh-badge-dot {
+    background-color: var(--dh-emerald-500);
+}
+
+.dh-badge-pending {
+    background-color: var(--dh-blue-50);
+    color: var(--dh-blue-600);
+    border: 1px solid var(--dh-blue-100);
+}
+
+.dh-badge-pending .dh-badge-dot {
+    background-color: var(--dh-blue-500);
+}
+
+.dh-badge-cf {
+    background-color: var(--dh-rose-50);
+    color: var(--dh-rose-600);
+    border: 1px solid var(--dh-rose-100);
+}
+
+.dh-badge-amber {
+    background-color: var(--dh-amber-50);
+    color: #92400e;
+    border: 1px solid var(--dh-amber-100);
+}
+
+.dh-badge-purple {
+    background-color: var(--dh-purple-50);
+    color: var(--dh-purple-600);
+    border: 1px solid var(--dh-purple-100);
+}
+
+.dh-provider-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    font-size: 13px;
+    color: var(--dh-text-secondary);
+}
+
+.dh-action-btn-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dh-row-btn {
+    width: 30px;
+    height: 28px;
+    border-radius: 7px;
+    border: 1px solid var(--dh-border);
+    background-color: var(--dh-bg-subtle);
+    color: var(--dh-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.dh-row-btn:hover {
+    background-color: #ffffff;
+    border-color: var(--dh-navy-900);
+    color: var(--dh-text-main);
+}
+
+/* ==========================================================================
+   7. BOTTOM 3-COLUMN BENTO GRID & PROMO STRIP
+   ========================================================================== */
+.dh-bento-grid {
+    display: grid;
+    grid-template-columns: 1.55fr 0.95fr 1.2fr;
+    gap: 18px;
+    margin-bottom: 22px;
+}
+
+.dh-quick-actions-list {
+    padding: 16px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dh-quick-action-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 10px;
+    background-color: var(--dh-bg-subtle);
+    border: 1px solid var(--dh-border);
+    color: var(--dh-text-main);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    transition: all 0.15s ease;
+}
+
+.dh-quick-action-item:hover {
+    background-color: #ffffff;
+    border-color: var(--dh-emerald-500);
+    box-shadow: var(--dh-shadow-xs);
+    transform: translateX(2px);
+}
+
+.dh-qa-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background-color: var(--dh-emerald-50);
+    color: var(--dh-emerald-600);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.dh-qa-icon.blue {
+    background-color: var(--dh-blue-50);
+    color: var(--dh-blue-600);
+}
+
+/* Activity Timeline */
+.dh-activity-list {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.dh-activity-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    position: relative;
+    padding-left: 20px;
+}
+
+.dh-activity-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background-color: var(--dh-emerald-500);
+}
+
+.dh-activity-item.info::before {
+    background-color: var(--dh-blue-500);
+}
+
+.dh-activity-item.warn::before {
+    background-color: var(--dh-amber-500);
+}
+
+.dh-activity-item.error::before {
+    background-color: var(--dh-rose-500);
+}
+
+.dh-activity-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dh-text-main);
+}
+
+.dh-activity-time {
+    font-size: 11.5px;
+    color: var(--dh-text-muted);
+}
+
+/* Bottom Growth Banner */
+.dh-growth-banner {
+    background: linear-gradient(95deg, #0b1325 0%, #0e2933 60%, #0d3b38 100%);
+    border-radius: var(--dh-radius-lg);
+    padding: 20px 28px;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.dh-growth-left {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+.dh-growth-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 2px;
+}
+
+.dh-growth-desc {
+    font-size: 13px;
+    color: #cbd5e1;
+}
+
+/* ==========================================================================
+   8. SPA VIEW SECTIONS & SETTINGS PANEL
+   ========================================================================== */
+.dh-view-section {
+    display: none;
+}
+
+.dh-view-section.active {
+    display: block;
+}
+
+.dh-subtabs-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background-color: #ffffff;
+    border: 1px solid var(--dh-border);
+    border-radius: 12px;
+    padding: 8px;
+    margin-bottom: 20px;
+}
+
+.dh-subtab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 15px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--dh-text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.dh-subtab-btn:hover {
+    background-color: var(--dh-bg-subtle);
+    color: var(--dh-text-main);
+}
+
+.dh-subtab-btn.active {
+    background-color: var(--dh-navy-900);
+    color: #ffffff;
+}
+
+/* ==========================================================================
+   9. INSTITUTIONAL DARK FOOTER (5 COLUMNS)
+   ========================================================================== */
+.dh-footer {
+    background-color: var(--dh-navy-950);
+    color: #94a3b8;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 44px 36px 32px;
+    margin-top: auto;
+}
+
+.dh-footer-inner {
+    max-width: 1600px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr 1fr 1.2fr;
+    gap: 32px;
+}
+
+.dh-footer-tagline {
+    font-size: 13px;
+    color: #94a3b8;
+    margin-top: 12px;
+    max-width: 260px;
+    line-height: 1.55;
+}
+
+.dh-footer-col-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 14px;
+}
+
+.dh-footer-links {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.dh-footer-link {
+    color: #94a3b8;
+    text-decoration: none;
+    font-size: 13px;
+    cursor: pointer;
+    background: none;
+    border: none;
+    text-align: left;
+    padding: 0;
+    transition: color 0.15s ease;
+}
+
+.dh-footer-link:hover {
+    color: #10b981;
+}
+
+.dh-footer-socials {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.dh-social-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #cbd5e1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    transition: all 0.15s ease;
+}
+
+.dh-social-icon:hover {
+    background-color: var(--dh-emerald-600);
+    border-color: var(--dh-emerald-500);
+    color: #ffffff;
+}
+
+.dh-footer-copy {
+    font-size: 12px;
+    color: #94a3b8;
+}
+
+/* ==========================================================================
+   10. MODALS & TOAST NOTIFICATIONS
+   ========================================================================== */
+.dh-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    max-width: 100vw;
+    background-color: rgba(7, 11, 20, 0.65);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overflow-x: hidden;
+    z-index: 100;
+}
+
+.dh-modal-backdrop.open {
+    display: flex;
+}
+
+.dh-modal {
+    background-color: #ffffff;
+    border-radius: 16px;
+    border: 1px solid var(--dh-border);
+    box-shadow: var(--dh-shadow-lg);
+    width: 100%;
+    max-width: min(720px, calc(100vw - 24px));
+    min-width: 0;
+    box-sizing: border-box;
+    max-height: 90vh;
+    max-height: calc(100dvh - 24px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.dh-modal-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--dh-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.dh-modal-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--dh-text-main);
+}
+
+.dh-modal-body {
+    padding: 22px 24px;
+    overflow-y: auto;
+}
+
+.dh-modal-footer {
+    padding: 14px 24px;
+    border-top: 1px solid var(--dh-border);
+    background-color: var(--dh-bg-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.dh-toast-container {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 120;
+}
+
+.dh-toast {
+    background-color: var(--dh-navy-900);
+    color: #ffffff;
+    padding: 12px 18px;
+    border-radius: 10px;
+    border-left: 4px solid var(--dh-emerald-500);
+    box-shadow: var(--dh-shadow-lg);
+    font-size: 13px;
+    font-weight: 500;
+    max-width: 380px;
+}
+
+.dh-toast.error {
+    border-left-color: var(--dh-rose-500);
+}
+.dh-toast.info {
+    border-left-color: var(--dh-blue-500, #3b82f6);
+}
+.dh-toast.partial {
+    border-left-color: var(--dh-amber-500, #f59e0b);
+}
+
+.dh-btn-loading {
+    position: relative;
+    cursor: progress !important;
+    opacity: 0.78;
+}
+.dh-btn-loading::before {
+    content: "";
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin-right: 6px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    vertical-align: -2px;
+    animation: dh-btn-spin 0.7s linear infinite;
+}
+@keyframes dh-btn-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* ==========================================================================
+   10b. BACKGROUND OPERATIONS (ALN-1): operation pill + alignment progress
+   ========================================================================== */
+.dh-op-pill {
+    position: fixed;
+    bottom: 104px;
+    right: 24px;
+    z-index: 121;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background-color: var(--dh-navy-900);
+    color: #ffffff;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border-left: 4px solid var(--dh-blue-500, #3b82f6);
+    box-shadow: var(--dh-shadow-lg);
+    font-size: 12.5px;
+    font-weight: 600;
+    max-width: 420px;
+}
+.dh-op-pill-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background-color: var(--dh-blue-500, #3b82f6);
+    animation: dh-op-pulse 1.4s ease-in-out infinite;
+    flex: none;
+}
+@keyframes dh-op-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+}
+.dh-op-pill-btn {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    flex: none;
+}
+.dh-op-pill-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+/* BATCH-4: persistent final states (SUCCESS / PARTIAL / ERROR) - the pill
+   stays visible after a job ends until dismissed (x) or a new job starts. */
+.dh-op-pill-success { border-left-color: var(--dh-emerald-500, #10b981); }
+.dh-op-pill-partial { border-left-color: var(--dh-amber-500, #f59e0b); }
+.dh-op-pill-error { border-left-color: var(--dh-rose-500, #f43f5e); }
+.dh-op-pill-badge {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    border-radius: 6px;
+    padding: 2px 7px;
+    flex: none;
+}
+.dh-op-pill-badge-success { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+.dh-op-pill-badge-partial { background: rgba(245, 158, 11, 0.20); color: #fbbf24; }
+.dh-op-pill-badge-error { background: rgba(244, 63, 94, 0.20); color: #fb7185; }
+.dh-op-pill-dot-success { background: var(--dh-emerald-500, #10b981); animation: none; }
+.dh-op-pill-dot-partial { background: var(--dh-amber-500, #f59e0b); animation: none; }
+.dh-op-pill-dot-error { background: var(--dh-rose-500, #f43f5e); animation: none; }
+.dh-op-pill-close { padding: 4px 8px; }
+
+/* BATCH-4: status banner at the top of modal-op-progress */
+.dh-op-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    font-size: 12.5px;
+    border: 1px solid transparent;
+}
+.dh-op-banner-label { font-weight: 800; letter-spacing: 0.05em; font-size: 11.5px; }
+.dh-op-banner-summary { color: var(--dh-text-secondary); line-height: 1.45; }
+.dh-op-banner-running { background: rgba(59, 130, 246, 0.08); border-color: rgba(59, 130, 246, 0.30); }
+.dh-op-banner-running .dh-op-banner-label { color: #2563eb; }
+.dh-op-banner-success { background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.35); }
+.dh-op-banner-success .dh-op-banner-label { color: var(--dh-emerald-600); }
+.dh-op-banner-partial { background: rgba(245, 158, 11, 0.10); border-color: rgba(245, 158, 11, 0.35); }
+.dh-op-banner-partial .dh-op-banner-label { color: var(--dh-amber-600); }
+.dh-op-banner-error { background: rgba(244, 63, 94, 0.08); border-color: rgba(244, 63, 94, 0.35); }
+.dh-op-banner-error .dh-op-banner-label { color: var(--dh-rose-600); }
+
+/* BATCH-4: "Recent Background Operations" history list (modal bottom) */
+.dh-op-hist-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dh-text-muted);
+    margin: 16px 0 8px;
+    border-top: 1px solid var(--dh-border);
+    padding-top: 12px;
+}
+.dh-op-hist-row {
+    display: grid;
+    grid-template-columns: 10px 1fr auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 1px solid var(--dh-border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--dh-text-main);
+}
+.dh-op-hist-row:hover { background: var(--dh-bg-subtle); }
+.dh-op-hist-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.dh-op-hist-dot-success { background: var(--dh-emerald-500, #10b981); }
+.dh-op-hist-dot-partial { background: var(--dh-amber-500, #f59e0b); }
+.dh-op-hist-dot-error { background: var(--dh-rose-500, #f43f5e); }
+.dh-op-hist-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dh-op-hist-when { color: var(--dh-text-muted); font-size: 11.5px; }
+
+/* Alignment progress card (inspect modal + operation detail modal) */
+.dh-aln-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 2px;
+}
+.dh-aln-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--dh-text-main);
+}
+.dh-aln-sub {
+    font-size: 12px;
+    color: var(--dh-text-muted);
+    margin-bottom: 10px;
+    word-break: break-all;
+}
+.dh-aln-count {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--dh-text-main);
+    background: var(--dh-bg-subtle);
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+}
+.dh-aln-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.dh-aln-row {
+    display: grid;
+    grid-template-columns: 130px 170px 1fr;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+}
+.dh-aln-name {
+    font-weight: 600;
+    color: var(--dh-text-main);
+}
+.dh-aln-detail {
+    color: var(--dh-text-muted);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dh-aln-chip {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2.5px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.dh-aln-ok { background: rgba(5, 150, 105, 0.12); color: var(--dh-emerald-600); }
+.dh-aln-busy { background: rgba(59, 130, 246, 0.12); color: #2563eb; }
+.dh-aln-warn { background: rgba(217, 119, 6, 0.14); color: var(--dh-amber-600); }
+.dh-aln-idle { background: var(--dh-bg-subtle); color: var(--dh-text-muted); }
+.dh-aln-dns {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--dh-border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.dh-aln-dns-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dh-text-muted);
+    margin-bottom: 2px;
+}
+.dh-aln-footer {
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--dh-text-secondary);
+    line-height: 1.5;
+}
+.dh-aln-retry {
+    margin-top: 10px;
+    display: flex;
+    justify-content: flex-end;
+}
+@media (max-width: 640px) {
+    .dh-aln-row {
+        grid-template-columns: 1fr 1fr;
+    }
+    .dh-aln-detail {
+        grid-column: 1 / -1;
+    }
+}
+
+/* ==========================================================================
+   11. RESPONSIVE BREAKPOINTS
+   ========================================================================== */
+@media (max-width: 1280px) {
+    .dh-kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .dh-bento-grid {
+        grid-template-columns: 1fr;
+    }
+    .dh-footer-inner {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 960px) {
+    .dh-sidebar {
+        position: fixed;
+        left: -280px;
+        transition: left 0.25s ease;
+    }
+    .dh-sidebar.mobile-open {
+        left: 0;
+    }
+    .dh-mobile-menu-btn {
+        display: inline-flex;
+    }
+    .dh-hero-visual {
+        display: none;
+    }
+    .dh-workspace {
+        padding: 18px 16px 32px;
+    }
+}
+
+@media (max-width: 640px) {
+    .dh-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+    .dh-growth-banner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    .dh-footer-inner {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* ==========================================================================
+   12. RESPONSIVE GRID UTILITIES (mobile 390px safe)
+   ========================================================================== */
+.dh-grid-inbox { display: grid; grid-template-columns: 390px 1fr; gap: 18px; }
+.dh-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.dh-grid-2-wide { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+.dh-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.dh-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.dh-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.dh-grid-6 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.dh-grid-dns-add { display: grid; grid-template-columns: 110px 130px 1fr 90px auto; gap: 8px; align-items: end; }
+.dh-grid-inline-form { display: grid; grid-template-columns: 110px 1fr 1fr auto; gap: 8px; align-items: end; }
+.dh-grid-renewal-form { display: grid; grid-template-columns: 80px 120px 1fr auto; gap: 8px; align-items: end; }
+
+@media (max-width: 900px) {
+  .dh-grid-inbox,
+  .dh-grid-2-wide { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 768px) {
+  .dh-grid-2 { grid-template-columns: 1fr; }
+  .dh-grid-dns-add { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 640px) {
+  .dh-grid-3,
+  .dh-grid-inline-form,
+  .dh-grid-renewal-form,
+  .dh-grid-dns-add { grid-template-columns: 1fr; }
+  .dh-grid-4,
+  .dh-grid-5,
+  .dh-grid-6 { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* ==========================================================================
+   11b. MOBILE COMMAND HEADER & MODAL HARDENING (UX-F01 / UX-F02 / UX-F10)
+   The header wraps into two rows: row 1 = burger + compact actions, row 2
+   = the global search at full width. Modals clamp to the viewport, their
+   internal multi-column grids collapse to one column, and the action
+   buttons reach real touch targets. Desktop (>= 641px) is untouched.
+   ========================================================================== */
+@media (max-width: 640px) {
+    .dh-header {
+        height: auto;
+        min-height: 56px;
+        flex-wrap: wrap;
+        padding: 8px 12px;
+        gap: 8px;
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 100%;
+    }
+    .dh-header-left {
+        display: contents;
+    }
+    .dh-mobile-menu-btn {
+        order: 1;
+        flex: 0 0 auto;
+    }
+    .dh-header-right {
+        order: 2;
+        margin-left: auto;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 100%;
+        min-width: 0;
+    }
+    .dh-header-right > * {
+        flex-shrink: 0;
+    }
+    .dh-system-pill {
+        padding: 6px 10px;
+    }
+    #dh-system-status-text {
+        display: none;
+    }
+    .dh-profile-trigger {
+        padding: 5px 8px 5px 6px;
+    }
+    .dh-profile-name {
+        display: none;
+    }
+    .dh-search-box {
+        order: 3;
+        flex: 1 1 100%;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+    }
+    .dh-search-kbd {
+        display: none;
+    }
+    .dh-search-input {
+        padding-right: 14px;
+    }
+    .dh-workspace {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .dh-hero-banner,
+    .dh-card,
+    .dh-bento-grid,
+    .dh-kpi-grid {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .dh-modal-header {
+        flex-wrap: wrap;
+        gap: 8px;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .dh-modal-body {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .dh-modal-footer {
+        flex-wrap: wrap;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .dh-modal [style*="grid-template-columns"] {
+        grid-template-columns: 1fr !important;
+    }
+    .dh-modal .dh-grid-2,
+    .dh-modal .dh-grid-3,
+    .dh-modal .dh-grid-4 {
+        grid-template-columns: 1fr !important;
+    }
+    .dh-modal .dh-input,
+    .dh-modal .dh-select {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .dh-modal .dh-btn {
+        white-space: normal;
+        max-width: 100%;
+    }
+    .dh-row-btn {
+        min-width: 34px;
+        min-height: 34px;
+    }
+    .dh-icon-btn {
+        min-width: 36px;
+        min-height: 36px;
+    }
+    .dh-btn {
+        min-height: 36px;
+    }
+}
+
+/* ==========================================================================
+   WINO MODULE: quick nav, news source chips, combiner table viewport
+   ========================================================================== */
+
+/* Quick nav (one click between the 3 tools + Custom News API) - sticky in
+   the dashboard scroll container. */
+.dh-wino-quicknav {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background-color: var(--dh-bg-card);
+    border: 1px solid var(--dh-border);
+    border-radius: 12px;
+    padding: 8px 10px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.dh-wino-quicknav .dh-qn-label {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: var(--dh-text-muted);
+    margin-right: 2px;
+}
+
+.dh-wino-quicknav button {
+    border: 1px solid var(--dh-border);
+    background-color: #ffffff;
+    color: var(--dh-text-main);
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 6px 14px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.dh-wino-quicknav button:hover {
+    border-color: var(--dh-emerald-600);
+    color: var(--dh-emerald-600);
+    background-color: #ecfdf5;
+}
+
+/* News source chips (builtins + customs) in the Hunter card. */
+.wino-src-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid var(--dh-border);
+    background-color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 6px 5px 12px;
+    font-size: 12px;
+}
+
+.wino-src-chip input[type="checkbox"] {
+    accent-color: var(--dh-emerald-600);
+    margin: 0;
+    cursor: pointer;
+}
+
+.wino-src-chip .wino-src-meta {
+    font-size: 10.5px;
+    color: var(--dh-text-muted);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.wino-src-chip .wino-src-status {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.wino-src-status.ok {
+    background-color: #ecfdf5;
+    color: var(--dh-emerald-600);
+    border: 1px solid #a7f3d0;
+}
+
+.wino-src-status.warn {
+    background-color: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+}
+
+.wino-src-status.err {
+    background-color: #fff1f2;
+    color: var(--dh-rose-600);
+    border: 1px solid #fecdd3;
+}
+
+.wino-src-status.muted {
+    background-color: var(--dh-bg-subtle);
+    color: var(--dh-text-muted);
+    border: 1px solid var(--dh-border);
+}
+
+.wino-src-chip .wino-src-test {
+    border: 1px solid var(--dh-border);
+    background-color: var(--dh-bg-subtle);
+    color: var(--dh-text-main);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    border-radius: 999px;
+    padding: 4px 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.wino-src-chip .wino-src-test:hover:not(:disabled) {
+    border-color: var(--dh-emerald-600);
+    color: var(--dh-emerald-600);
+    background-color: #ecfdf5;
+}
+
+.wino-src-chip .wino-src-test:disabled,
+.wino-src-chip .wino-src-del:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.wino-src-chip .wino-src-del {
+    border: none;
+    background: none;
+    color: var(--dh-text-muted);
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1;
+    border-radius: 999px;
+    padding: 2px 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.wino-src-chip .wino-src-del:hover {
+    color: var(--dh-rose-600);
+    background-color: #fff1f2;
+}
+
+/* Combiner: 520px scrollable viewport + sticky header (100 rows without
+   stretching the page over 3500px). */
+.dh-comb-table-viewport {
+    max-height: 520px;
+    overflow: auto;
+    border: 1px solid var(--dh-border);
+    border-radius: 10px;
+    background-color: var(--dh-bg-card);
+}
+
+.dh-comb-table-viewport .dh-comb-thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: var(--dh-bg-card);
+    box-shadow: inset 0 -2px 0 var(--dh-border);
+}
+
+/* ==========================================================================
+   13. SYNCHRONIZED TOP HORIZONTAL TABLE SCROLLBARS
+   ========================================================================== */
+
+.dh-table-scroll-top {
+    display: none;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin-bottom: 6px;
+    border: 1px solid var(--dh-border, #e2e8f0);
+    border-radius: 6px;
+    background-color: #f1f5f9;
+    scrollbar-width: thin;
+    scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.dh-table-scroll-top::-webkit-scrollbar {
+    height: 10px;
+}
+
+.dh-table-scroll-top::-webkit-scrollbar-track {
+    background: #f1f5f9;
+    border-radius: 6px;
+}
+
+.dh-table-scroll-top::-webkit-scrollbar-thumb {
+    background: #94a3b8;
+    border-radius: 6px;
+}
+
+.dh-table-scroll-top::-webkit-scrollbar-thumb:hover {
+    background: #64748b;
+}
+
+.dh-table-scroll-top-inner {
+    height: 1px;
+    pointer-events: none;
+}
+/* ============ BATCH-WINO-DN: DNRater BIN valuation (manual, 30 coins/lookup) ============ */
+.dh-dnr-price {
+    color: var(--dh-emerald-600);
+    font-weight: 800;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.dh-dnr-meta {
+    color: var(--dh-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+}
+.dh-dnr-used {
+    color: var(--dh-text-muted);
+    font-size: 10.5px;
+    font-style: italic;
+}
+.dh-dnr-btn {
+    white-space: nowrap;
+}
+.dh-dnr-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.dh-dnr-whois {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--dh-border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.dh-dnr-whois-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--dh-text-secondary);
+}
+
+/* ==========================================================================
+   UX-F05 (BATCH-R5): honor prefers-reduced-motion (WCAG 2.3.3 Animation from
+   Actions) - every animation/transition collapses to ~0 and smooth scrolling
+   is disabled. Appended LAST so it wins the cascade over the whole file.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    html {
+        scroll-behavior: auto !important;
+    }
+    .dh-btn-loading::before {
+        animation: none !important;
+        border-right-color: currentColor;
+        opacity: 0.65;
+    }
+}

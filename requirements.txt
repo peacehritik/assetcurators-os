@@ -1,0 +1,30 @@
+# ============================================================================
+# Domain Portfolio CRM - Python dependencies (complete for a fresh install)
+# Tested with Python 3.10 - 3.13 (Windows / Linux / Docker)
+#
+# Install :  pip install -r requirements.txt
+#            (or run Install_CRM.ps1 / Install_CRM.bat which does it all)
+# ============================================================================
+
+# --- Web framework (Flask bundles Werkzeug/Jinja2) ---
+Flask==3.1.3
+# Werkzeug is pinned explicitly: used directly by app.py via werkzeug.security
+Werkzeug==3.1.9
+
+# --- .env loading (python-dotenv) ---
+python-dotenv==1.2.2
+
+# --- HTTP client (all registrar / marketplace connectors) ---
+requests==2.32.5
+
+# --- Background jobs (sync loops, DNS verification) ---
+APScheduler==3.11.3
+
+# --- Timezone handling ---
+pytz==2026.5
+
+# --- AI: Google Gemini (assistant + WinO) ---
+google-genai==1.66.0
+
+# --- Production server (VPS / Docker only - local dev uses "python app.py") ---
+gunicorn==23.0.0

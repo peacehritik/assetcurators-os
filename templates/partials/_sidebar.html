@@ -1,0 +1,121 @@
+<aside class="dh-sidebar" id="dh-sidebar" aria-label="Primary Navigation">
+    <a href="/" class="dh-brand-box">
+        <div class="dh-brand-logo">
+            <svg width="22" height="22"><use href="#logo-domainhub"></use></svg>
+        </div>
+        <div class="dh-brand-text">
+            <span class="dh-brand-title">{{ app_name or 'DomainHub' }}</span>
+            <span class="dh-brand-sub">{{ app_brand_subtitle or 'Investor Portfolio Console' }}</span>
+        </div>
+    </a>
+
+    <nav class="dh-sidebar-nav">
+        <div class="dh-nav-section-label">Portfolio &amp; Trading</div>
+
+        <button type="button" class="dh-nav-item active" data-dh-view="view-dashboard" onclick="switchCrmView('view-dashboard', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-dashboard"></use></svg>
+                <span>Dashboard</span>
+            </span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-domains" onclick="switchCrmView('view-domains', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-globe"></use></svg>
+                <span>My Domains</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-slate" id="sb-count-domains">{{ total_domains if total_domains is not none else 0 }}</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-marketplaces" onclick="switchCrmView('view-marketplaces', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-cart"></use></svg>
+                <span>Marketplace</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-emerald" id="sb-count-listings">6 Mirrors</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-deals" onclick="switchCrmView('view-deals', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-dollar"></use></svg>
+                <span>Deal Desk</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-rose" id="sb-count-deals">Pipeline</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-finances" onclick="switchCrmView('view-finances', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-database"></use></svg>
+                <span>Finances &amp; Insights</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-emerald" id="sb-fin-badge">Ledger</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-inbox" onclick="switchCrmView('view-inbox', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-mail"></use></svg>
+                <span>Catch-All Inbox</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-emerald" id="sb-inbox-count">0</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-automations" onclick="switchCrmView('view-automations', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-automations"></use></svg>
+                <span>Automations</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-purple">API</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-analytics" onclick="switchCrmView('view-analytics', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-analytics"></use></svg>
+                <span>Terminal &amp; Audits</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-slate" id="sb-terminal-badge">Logs</span>
+        </button>
+
+        <div class="dh-nav-section-label">Intelligence &amp; System</div>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-wino" onclick="switchCrmView('view-wino', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-sparkle"></use></svg>
+                <span>Wino AI Hunter</span>
+            </span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-notifications" onclick="switchCrmView('view-notifications', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-bell"></use></svg>
+                <span>Notifications</span>
+            </span>
+            <span class="dh-nav-badge dh-nav-badge-rose" id="sb-notif-count">{{ (alerts or []) | length }}</span>
+        </button>
+
+        <button type="button" class="dh-nav-item" data-dh-view="view-settings" onclick="switchCrmView('view-settings', this)">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-settings"></use></svg>
+                <span>Settings</span>
+            </span>
+        </button>
+
+        <a href="/how-it-works" class="dh-nav-item">
+            <span class="dh-nav-item-left">
+                <svg class="dh-nav-icon"><use href="#icon-help"></use></svg>
+                <span>Help &amp; Support</span>
+            </span>
+        </a>
+    </nav>
+
+    <div class="dh-sidebar-callout">
+        <div class="dh-callout-icon-wrap">
+            <svg width="20" height="20"><use href="#icon-sparkle"></use></svg>
+        </div>
+        <div class="dh-callout-title">AI Domain Assistant</div>
+        <div class="dh-callout-desc">Query the {{ db_table_count }} portfolio.db tables, the 6 marketplaces, and control DNS in plain language.</div>
+        <a href="/assistant" class="dh-btn-callout">
+            <span>Open AI Assistant</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </a>
+    </div>
+</aside>

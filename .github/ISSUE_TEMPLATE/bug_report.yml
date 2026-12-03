@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible problem with AssetCurators OS
+title: "[Bug] "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment mode
+      description: How are you running AssetCurators OS?
+      options:
+        - Local Windows
+        - Docker Compose
+        - CapRover VPS
+      default: 0
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: Output of `python --version`
+      placeholder: "3.12.x"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered, minimal steps to reproduce the problem.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happens? Include the error message if any.
+    validations:
+      required: true
+
+  - type: notes
+    id: secrets
+    attributes:
+      label: Security reminder
+      description: |
+        NEVER paste secrets, API tokens, database dumps or the content of
+        your .env file in this issue. If a secret was exposed by mistake,
+        contact hafid@AssetCurators.com privately and revoke the value.

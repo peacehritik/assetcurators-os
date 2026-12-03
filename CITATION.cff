@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "AssetCurators OS"
+message: "If you use, study, or reference AssetCurators OS, please cite it using these metadata."
+type: software
+version: "1.0.0"
+date-released: "2026-12-03"
+license-url: "https://polyformproject.org/licenses/noncommercial/1.0.0/"
+abstract: "Self-hosted Domain Portfolio CRM with 6 registrars, 6 marketplaces, autonomous Sovereign Sales Landers, enc:v3 vault security, Dual Mail, and a 91-tool AI Operations Agent."
+keywords:
+  - domain-portfolio-crm
+  - self-hosted
+  - domain-investing
+  - ai-agent
+  - dns-automation
+  - flask
+  - sqlite
+authors:
+  - family-names: "Baslam"
+    given-names: "Hafid"
+    affiliation: "AssetCurators"
+    email: "hafid@AssetCurators.com"
+    website: "https://www.linkedin.com/in/hafid-baslam/"

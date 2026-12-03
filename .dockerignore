@@ -1,0 +1,52 @@
+# Never bake secrets into the image
+.env
+.env.*
+!.env.example
+.venv/
+*.bak*
+*.backup_*
+backups/
+docs/
+logs/
+.ai_backups/
+.bridge_token
+.digestignore
+wino-domain-news/
+__pycache__/
+*.pyc
+.git/
+CAPROVER-DEPLOYMENT.md
+
+# --- 2026-12-01 hardening: runtime data, tests, local tooling, private keys ---
+portfolio.db
+portfolio.db-*
+*.db-wal
+*.db-shm
+.pytest_cache/
+.vscode/
+demo_data/
+.crm_runtime/
+.restore_staging/
+db_backups/
+tests/
+run_tests.py
+*.ps1
+*.bat
+GEMINI.md
+.aidigestignore
+pyrightconfig.json
+crm_icon.ico
+scripts/_archive/
+*.pem
+*.key
+.ag_bridge_prompt_*.md
+
+# --- 2026-12-03 community docs: not needed in the image ---
+# (LICENSE and NOTICE stay INCLUDED on purpose)
+.github/
+README.md
+SECURITY.md
+CHANGELOG.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+CITATION.cff

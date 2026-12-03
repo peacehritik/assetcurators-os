@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose a new capability for AssetCurators OS
+title: "[Feature] "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem does this feature solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should the feature work? What would a good outcome look like?
+    validations:
+      required: true
+
+  - type: input
+    id: module
+    attributes:
+      label: Affected module
+      description: Which part of the app is involved (dashboard, sales pipeline, dual mail, AI agent, ...)?
+      placeholder: "Sales pipeline"
+    validations:
+      required: true

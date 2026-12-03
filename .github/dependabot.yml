@@ -1,0 +1,13 @@
+# AssetCurators OS - Dependabot
+# Weekly updates for Python dependencies and GitHub Actions.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

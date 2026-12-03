@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Sign In - {{ app_name or 'DomainHub' }}</title>
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
+    <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='img/favicon-192.png') }}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+    <style>
+        :root {
+            --bg-dark: #070b14;
+            --card-dark: #0f172a;
+            --border-dark: rgba(255, 255, 255, 0.1);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --emerald-500: #10b981;
+            --emerald-600: #059669;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(1000px 520px at 50% -10%, rgba(16, 185, 129, 0.18), transparent),
+                        linear-gradient(180deg, #0b1120 0%, var(--bg-dark) 100%);
+            color: var(--text-main);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+            padding: 20px;
+        }
+        .login-card {
+            background: var(--card-dark);
+            border: 1px solid var(--border-dark);
+            border-radius: 18px;
+            padding: 38px 34px;
+            width: 100%;
+            max-width: 400px;
+            box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+        }
+        .brand-header {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-bottom: 24px;
+        }
+        .brand-icon {
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, var(--emerald-500) 0%, var(--emerald-600) 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ffffff;
+            box-shadow: 0 6px 20px rgba(16, 185, 129, 0.35);
+            margin-bottom: 12px;
+        }
+        h1 {
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: -0.4px;
+            text-align: center;
+            color: #ffffff;
+        }
+        .sub {
+            color: var(--text-muted);
+            font-size: 13px;
+            text-align: center;
+            margin-top: 4px;
+        }
+        label {
+            display: block;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            color: var(--text-muted);
+            margin: 16px 0 6px;
+        }
+        input {
+            width: 100%;
+            padding: 11px 13px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(7, 11, 20, 0.75);
+            color: var(--text-main);
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        input:focus {
+            border-color: var(--emerald-500);
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+        }
+        .err {
+            background: rgba(127, 29, 29, 0.35);
+            border: 1px solid rgba(244, 63, 94, 0.45);
+            color: #fecdd3;
+            font-size: 12.5px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            margin-bottom: 8px;
+            line-height: 1.45;
+        }
+        button {
+            width: 100%;
+            margin-top: 24px;
+            padding: 12px;
+            border: none;
+            border-radius: 10px;
+            background: linear-gradient(90deg, var(--emerald-500) 0%, var(--emerald-600) 100%);
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+            transition: opacity 0.15s ease, transform 0.15s ease;
+        }
+        button:hover {
+            transform: translateY(-1px);
+        }
+        button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+        .foot {
+            margin-top: 24px;
+            font-size: 11px;
+            color: #64748b;
+            text-align: center;
+            line-height: 1.55;
+        }
+    </style>
+</head>
+<body>
+    <form class="login-card" id="login-form" method="post" action="/login" autocomplete="off">
+        <div class="brand-header">
+            <div class="brand-icon">
+                <svg width="26" height="26" viewBox="0 0 32 32">
+                    <path d="M16 2L28 9v14l-12 7L4 23V9l12-7z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2.2"/>
+                    <path d="M11 10h6a5 5 0 0 1 0 10h-6V10zm3 3v4h3a2 2 0 1 0 0-4h-3z" fill="currentColor"/>
+                </svg>
+            </div>
+            <h1>{{ app_name or 'DomainHub' }}</h1>
+            <p class="sub">{{ app_brand_subtitle or 'Domain Portfolio CRM & Registrar Hub' }}</p>
+        </div>
+
+        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        <div class="err" id="login-err" style="display:none;"></div>
+
+        <input type="hidden" name="next" value="{{ next or '' }}">
+
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="{{ user or '' }}" autofocus required>
+
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required>
+
+        <button type="submit" id="login-btn">Sign in to the CRM</button>
+
+        <div class="foot">
+            {{ app_url }}<br>
+            Secure 12-hour session · 15-minute lockout after 5 failed attempts · Telegram alert active
+        </div>
+    </form>
+
+    <script>
+        (function () {
+            const form = document.getElementById('login-form');
+            const btn = document.getElementById('login-btn');
+            const errBox = document.getElementById('login-err');
+
+            function sanitizeNextPath(raw) {
+                const s = String(raw || '').trim();
+                if (s.indexOf('/') === 0 && s.indexOf('//') !== 0 && s.indexOf('/\\') !== 0) {
+                    return s;
+                }
+                return '/';
+            }
+
+            function fail(msg) {
+                errBox.textContent = msg;
+                errBox.style.display = 'block';
+                btn.disabled = false;
+                btn.textContent = 'Sign in to the CRM';
+            }
+
+            form.addEventListener('submit', function (ev) {
+                ev.preventDefault();
+                btn.disabled = true;
+                btn.textContent = 'Verifying...';
+                errBox.style.display = 'none';
+
+                const ctl = new AbortController();
+                const timer = setTimeout(function () { ctl.abort(); }, 15000);
+                fetch('/login', {
+                    method: 'POST',
+                    body: new FormData(form),
+                    redirect: 'manual',
+                    signal: ctl.signal
+                }).then(async function (res) {
+                    clearTimeout(timer);
+                    if (res.type === 'opaqueredirect' || res.status === 302) {
+                        window.location.href = sanitizeNextPath(form.next && form.next.value);
+                        return;
+                    }
+                    let msg = 'Error ' + res.status;
+                    try {
+                        const html = await res.text();
+                        const m = html.match(/<div class="err">([\s\S]*?)<\/div>/);
+                        if (m) msg = m[1].trim();
+                    } catch (e) {}
+                    fail(msg);
+                }).catch(function () {
+                    clearTimeout(timer);
+                    fail('No response from the server. Verify that the service is running.');
+                });
+            });
+        })();
+    </script>
+</body>
+</html>

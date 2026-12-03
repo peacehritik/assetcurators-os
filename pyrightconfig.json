@@ -1,0 +1,10 @@
+{
+  "include": ["app.py", "blueprints", "connectors", "services", "scripts", "tests", "run_tests.py"],
+  "exclude": ["**/__pycache__", ".venv", "backups", "logs", ".crm_runtime"],
+  "extraPaths": [".", "connectors", "services"],
+  "pythonVersion": "3.13",
+  "typeCheckingMode": "off",
+  "reportMissingImports": "error",
+  "reportUndefinedVariable": "error",
+  "reportMissingModuleSource": "none"
+}

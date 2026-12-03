@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>{% block title %}{{ app_name or 'DomainHub' }} - Domain Portfolio CRM &amp; Registrar Hub{% endblock %}</title>
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
+    <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='img/favicon-192.png') }}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/domainhub.css') }}">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    {% include 'partials/_icons_inline.html' ignore missing %}
+
+    <div class="dh-app-shell">
+        {% include 'partials/_sidebar.html' %}
+
+        <div class="dh-main-wrapper">
+            {% include 'partials/_header.html' %}
+
+            <main class="dh-workspace">
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    {% include 'partials/_footer.html' %}
+    {% include 'partials/_modals.html' ignore missing %}
+
+    <div class="dh-op-pill" id="dh-op-pill" style="display:none;"></div>
+    <div class="dh-toast-container" id="dh-toast-container"></div>
+
+    <script>
+    // CSRF: automatic injection of the session token on every same-origin
+    // mutating request (fetch POST/PUT/DELETE/PATCH) + cached field in every POST form
+    // that already lacks one (covers /logout without touching _header.html).
+    (function () {
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? (meta.getAttribute('content') || '') : '';
+      if (!csrf) return;
+      var MUT = { 'POST': 1, 'PUT': 1, 'DELETE': 1, 'PATCH': 1 };
+      function isSameOrigin(url) {
+        if (!url || url.charAt(0) === '/' || url.charAt(0) === '.') return true;
+        try { return new URL(url, window.location.href).origin === window.location.origin; } catch (e) { return true; }
+      }
+      function addHeader(headers, name, value) {
+        if (!headers) return null;
+        if (typeof Headers !== 'undefined' && headers instanceof Headers) { headers.set(name, value); return headers; }
+        if (Array.isArray(headers)) { headers.push([name, value]); return headers; }
+        for (var k in headers) {
+          if (Object.prototype.hasOwnProperty.call(headers, k) && k.toLowerCase() === name.toLowerCase()) return headers;
+        }
+        headers[name] = value;
+        return headers;
+      }
+      if (typeof window.fetch === 'function') {
+        var nativeFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          try {
+            var url = (typeof input === 'string') ? input : (input && input.url) || '';
+            var method = ((init && init.method) || (input && input.method) || 'GET').toString().toUpperCase();
+            if (MUT[method] && isSameOrigin(url)) {
+              init = init || {};
+              init.headers = addHeader(init.headers, 'X-CSRF-Token', csrf) || { 'X-CSRF-Token': csrf };
+            }
+          } catch (e) { /* the request goes out unchanged if the wrapper errors */ }
+          var p = nativeFetch(input, init);
+          // AUDIT-UX (2026-11-28): a 401 anywhere in the app = expired
+          // session. One plain-English notice + redirect (idempotent
+          // handler in domainhub-core.js). The caller still receives the
+          // original response and must stop its own polling.
+          p.then(function (res) {
+            try {
+              if (res && res.status === 401 && typeof window._dhSessionExpired === 'function') {
+                window._dhSessionExpired();
+              }
+            } catch (e2) { /* never break the request chain */ }
+          }, function () { /* network failure: nothing to do here */ });
+          return p;
+        };
+      }
+      document.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!form || form.tagName !== 'FORM' || (form.method || 'get').toLowerCase() !== 'post') return;
+        if (form.action) {
+          try { if (new URL(form.action, window.location.href).origin !== window.location.origin) return; } catch (err) { return; }
+        }
+        if (form.querySelector('input[name="csrf_token"]')) return;
+        var el = document.createElement('input');
+        el.type = 'hidden'; el.name = 'csrf_token'; el.value = csrf;
+        form.appendChild(el);
+      }, true);
+    })();
+    </script>
+    <script src="{{ url_for('static', filename='js/domainhub-charts.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-core.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-deals.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-marketplaces.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-ops.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-domains.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-modals.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/domainhub-settings.js') }}" defer></script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

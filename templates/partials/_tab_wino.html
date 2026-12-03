@@ -1,0 +1,1920 @@
+<section id="view-wino" class="dh-view-section">
+
+    <!-- QUICK NAV: one-click jump to each tool -->
+    <nav class="dh-wino-quicknav" id="wino-quicknav" aria-label="Wino tools quick navigation">
+        <span class="dh-qn-label">Jump to</span>
+        <button type="button" onclick="winoJumpTo('wino-card-hunter')">AI Trend Hunter</button>
+        <button type="button" onclick="winoJumpTo('wino-card-whois')">Instant WHOIS</button>
+        <button type="button" onclick="winoJumpTo('wino-card-combiner')">100x Combiner</button>
+        <button type="button" onclick="winoJumpTo('wino-news-sources-section')">Custom News API</button>
+    </nav>
+
+    <!-- HEADER & MULTI-LLM STATUS, TYPESAFE JEV & NEWS QUOTAS -->
+    <div class="dh-card" id="wino-card-hunter" style="margin-bottom:18px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title" style="font-size:17px;">
+                    <svg width="19" height="19" style="color:var(--dh-emerald-600);"><use href="#icon-sparkle"></use></svg>
+                    <span>Wino Domain News : AI Trend &amp; Domain Hunter</span>
+                </div>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-top:3px;">
+                    Aggregation of world news, macro-trend detection via your preferred LLM (.env), and System One purchase decision evaluation with TypeSafe Jev.
+                </p>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;" id="wino-status-chips">
+                <span class="dh-badge dh-badge-listed" id="wino-active-ai-chip">AI: Loading...</span>
+                <span class="dh-badge dh-badge-pending" id="wino-typesafe-chip">TypeSafe Jev: Checking...</span>
+                <span class="dh-badge dh-badge-pending" id="wino-news-chip">News APIs: 5 Sources</span>
+            </div>
+        </div>
+
+        <!-- GENERATION FORM WITH PROVIDER SELECTION & TYPESAFE EVALUATION -->
+        <div style="padding:18px 22px; background:var(--dh-bg-subtle); border-top:1px solid var(--dh-border);">
+            <!-- Row 1: AI provider & model selection (.env) - responsive at 390px -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; margin-bottom:14px;">
+                <div>
+                    <label for="wino-ai-provider" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">
+                        AI Provider
+                    </label>
+                    <select id="wino-ai-provider" aria-label="AI provider" class="dh-select" style="width:100%;" onchange="onWinoProviderChange()">
+                        <option value="gemini">Google Gemini (GEMINI_API_KEY)</option>
+                        <option value="openai">OpenAI (OPENAI_API_KEY)</option>
+                        <option value="claude">Anthropic Claude (ANTHROPIC_API_KEY)</option>
+                        <option value="deepseek">DeepSeek (DEEPSEEK_API_KEY)</option>
+                        <option value="custom">Custom AI (CUSTOM_AI_BASE_URL / API_KEY / MODEL)</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="wino-ai-model" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-text-main); margin-bottom:4px;">
+                        AI Model
+                    </label>
+                    <select id="wino-ai-model" aria-label="AI model" class="dh-select" style="width:100%;">
+                        <option value="">Reading the model from .env...</option>
+                    </select>
+                    <div id="wino-base-url-note" style="display:none; font-size:11px; color:var(--dh-text-muted); margin-top:4px;"></div>
+                </div>
+            </div>
+
+            <!-- Row 2 : Search & Generation Settings -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px; align-items:end;">
+                <div>
+                    <label for="wino-time-range" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">News Window</label>
+                    <select id="wino-time-range" aria-label="News time range" class="dh-select" style="width:100%;">
+                        <option value="24h" selected>Last 24 Hours</option>
+                        <option value="week">Last 7 Days</option>
+                        <option value="month">Last 30 Days</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="wino-fetch-depth" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Analysis Depth</label>
+                    <select id="wino-fetch-depth" aria-label="Source fetch depth" class="dh-select" style="width:100%;">
+                        <option value="light" selected>Quick (Headlines)</option>
+                        <option value="deep">Deep (Full Articles)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="wino-tld" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Target TLD</label>
+                    <input type="text" id="wino-tld" aria-label="TLD filter" class="dh-input" style="width:100%;" value=".com" placeholder=".com, .ai, .io, .si...">
+                </div>
+
+                <div>
+                    <label for="wino-max-words" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Max Words</label>
+                    <select id="wino-max-words" aria-label="Maximum summary words" class="dh-select" style="width:100%;">
+                        <option value="1">1 word (Ultra-Brandable)</option>
+                        <option value="2" selected>2 words (Compound)</option>
+                        <option value="3">3 words max</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="wino-domain-count" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Quantity</label>
+                    <select id="wino-domain-count" aria-label="Number of domains to suggest" class="dh-select" style="width:100%;">
+                        <option value="6">6 domains</option>
+                        <option value="10" selected>10 domains</option>
+                        <option value="15">15 domains</option>
+                        <option value="25">25 domains</option>
+                    </select>
+                </div>
+
+                <div>
+                    <button type="button" class="dh-btn dh-btn-emerald" id="wino-generate-btn" style="width:100%; height:36px;" onclick="runWinoDomainGenerator()">
+                        <svg width="15" height="15"><use href="#icon-sparkle"></use></svg>
+                        <span>Generate via AI</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Async generation failure (proxy 504 / timeout / network / job
+                 error): persistent Fail-Loud panel with the EXACT message +
+                 Retry. No <input>/<label> added (A11y 0/0/0/0 preserved). -->
+            <div id="wino-generate-error" role="alert" style="display:none; margin-top:14px; padding:12px 14px; border:1px solid #ef4444; border-radius:10px; background:rgba(239,68,68,.07);">
+                <div style="display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                    <span id="wino-generate-error-text" style="flex:1; min-width:220px; font-size:12.5px; font-weight:600; line-height:1.5; color:#b91c1c;"></span>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" id="wino-generate-error-retry" onclick="runWinoDomainGenerator()" style="border-color:#ef4444; color:#b91c1c;">Retry</button>
+                </div>
+            </div>
+
+            <!-- NEWS SOURCES & STRATEGY: checkable chips per source (builtins
+                 + customs), status badge, one-click test, rotation strategy,
+                 Add Custom News API form. -->
+            <div id="wino-news-sources-section" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--dh-border);">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                    <label for="wino-news-strategy" style="font-size:11.5px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase; color:var(--dh-text-muted);">
+                        News Sources &amp; Strategy
+                    </label>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <select id="wino-news-strategy" class="dh-select" aria-label="News strategy" style="height:32px; width:auto;" title="How the selected news APIs are queried on each generation">
+                            <option value="all_selected" selected>Combine All Selected</option>
+                            <option value="rotate">Smart Rotation (1 API / run)</option>
+                        </select>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="winoToggleCustomForm()">+ Add Custom News API</button>
+                    </div>
+                </div>
+                <div id="wino-news-source-chips" style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:12px; color:var(--dh-text-muted);">Loading news sources...</span>
+                </div>
+
+                <!-- Add Custom News API form (hidden until requested) -->
+                <div id="wino-custom-news-form" style="display:none; margin-top:12px; padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                    <form onsubmit="return false;" style="display:contents;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">
+                        <div>
+                            <label for="wino-cn-name" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Name</label>
+                            <input type="text" id="wino-cn-name" class="dh-input" style="width:100%;" placeholder="My RSS Feed" maxlength="60">
+                        </div>
+                        <div style="grid-column:span 2; min-width:260px;">
+                            <label for="wino-cn-url" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Feed URL (JSON REST or RSS/Atom)</label>
+                            <input type="text" id="wino-cn-url" class="dh-input" style="width:100%;" placeholder="https://example.com/news.json or /feed.xml">
+                        </div>
+                        <div>
+                            <label for="wino-cn-auth" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Auth Type</label>
+                            <select id="wino-cn-auth" class="dh-select" style="width:100%;" onchange="winoCustomAuthParamToggle()">
+                                <option value="none" selected>No key</option>
+                                <option value="query">Query Param</option>
+                                <option value="header">HTTP Header</option>
+                                <option value="bearer">Bearer Token</option>
+                            </select>
+                        </div>
+                        <div id="wino-cn-auth-param-wrap" style="display:none;">
+                            <label for="wino-cn-auth-param" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Param / Header Name</label>
+                            <input type="text" id="wino-cn-auth-param" class="dh-input" style="width:100%;" placeholder="apikey or X-Api-Key" maxlength="64">
+                        </div>
+                        <div>
+                            <label for="wino-cn-key" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">API Key (encrypted, masked)</label>
+                            <input type="password" id="wino-cn-key" class="dh-input" style="width:100%;" placeholder="Leave empty for No key" autocomplete="off">
+                        </div>
+                        <div>
+                            <label for="wino-cn-limit" style="display:block; font-size:11.5px; font-weight:600; color:var(--dh-text-muted); margin-bottom:4px;">Daily Limit</label>
+                            <input type="number" id="wino-cn-limit" class="dh-input" style="width:100%;" value="100" min="1" max="100000">
+                        </div>
+                    </div>
+                    </form>
+                    <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-emerald" id="wino-cn-save-test-btn" onclick="winoSaveCustomNews(true)">Save &amp; Test API</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" id="wino-cn-save-btn" onclick="winoSaveCustomNews(false)">Save Only</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="winoToggleCustomForm(false)">Cancel</button>
+                    </div>
+                    <p style="font-size:11px; color:var(--dh-text-muted); margin-top:10px;">
+                        The live test performs one real request (counts toward the daily quota). URLs are checked against the anti-SSRF policy before saving.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- WINO AI GENERATION RESULTS: placed directly under the Hunter card
+         (no longer at the bottom of the page). Smooth auto-scroll at the end of generation. -->
+    <div id="wino-results-container" style="display:none;">
+        <div class="dh-card" style="margin-bottom:18px;">
+            <div class="dh-card-header">
+                <div>
+                    <div class="dh-card-title">Macro-Trends &amp; News Sources Summary</div>
+                    <div style="font-size:11.5px; color:var(--dh-text-secondary); margin-top:2px;" id="wino-ai-used-badge"></div>
+                    <div id="wino-news-provided-by" style="display:none; margin-top:6px;"></div>
+                </div>
+                <span class="dh-badge dh-badge-listed" id="wino-articles-count-badge">0 articles analyzed</span>
+            </div>
+            <div style="padding:18px 22px;">
+                <p id="wino-exec-summary" style="font-size:13.5px; color:var(--dh-text-main); font-weight:500; margin-bottom:12px;"></p>
+                <div id="wino-trends-pills" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+            </div>
+        </div>
+
+        <div class="dh-card" style="margin-bottom:18px;">
+            <div class="dh-card-header">
+                <div>
+                    <div class="dh-card-title">Recommendations &amp; Acquisition Decisions (TypeSafe Jev)</div>
+                    <div style="font-size:11.5px; color:var(--dh-text-secondary); margin-top:2px;">
+                        Each domain is evaluated on 4 axes: Choice decision (BUY_NOW/WATCHLIST/SKIP), decimal commercial score (0.0-4.0), Noul brandability &amp; trademark safety.
+                    </div>
+                </div>
+                <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="checkAllWinoGeneratedWhois()">Verify All WHOIS / RDAP</button>
+            </div>
+            <div style="padding:20px; display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:16px;" id="wino-domains-grid"></div>
+        </div>
+    </div>
+
+    <!-- INSTANT WHOIS / RDAP & KEYLESS AVAILABILITY CHECK -->
+    <div class="dh-card" id="wino-card-whois" style="margin-bottom:18px;">
+        <div class="dh-card-header">
+            <div class="dh-card-title">
+                <svg width="17" height="17" style="color:var(--dh-blue-600);"><use href="#icon-search"></use></svg>
+                <span>Instant WHOIS / RDAP &amp; DNS Availability Check</span>
+            </div>
+        </div>
+        <div style="padding:16px 22px;">
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <input type="text" id="wino-direct-whois-input" aria-label="Domain to check availability for" class="dh-input" style="flex:1; min-width:240px;" placeholder="Check a domain's availability (DoH + RDAP)...">
+                <button type="button" class="dh-btn dh-btn-dark" onclick="checkSingleWinoWhois()">Check Availability</button>
+            </div>
+            <div id="wino-direct-whois-result" style="margin-top:12px; display:none; padding:12px 14px; border-radius:10px; border:1px solid var(--dh-border); background:var(--dh-bg-subtle); font-size:13px;"></div>
+        </div>
+    </div>
+
+    <!-- FREE DOMAIN COMBINER (100x name generator + free availability check) -->
+    <div class="dh-card" id="wino-card-combiner" style="margin-bottom:18px;">
+        <div class="dh-card-header">
+            <div>
+                <div class="dh-card-title" style="font-size:16px;">
+                    <svg width="18" height="18" style="color:var(--dh-blue-600);"><use href="#icon-globe"></use></svg>
+                    <span>Free Domain Combiner</span>
+                </div>
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-top:3px;">
+                    Combine left and right words to create up to 100 domain ideas and check availability for free.
+                </p>
+            </div>
+        </div>
+        <div style="padding:18px 22px; background:var(--dh-bg-subtle); border-top:1px solid var(--dh-border);">
+            <!-- 2-column word banks (left prefixes / right suffixes) -->
+            <div class="dh-combiner-grid">
+                <div>
+                    <label for="comb-left-words" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-text-main); margin-bottom:6px;">Left Words (max 10)</label>
+                    <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                        <select id="comb-left-cat" class="dh-select" aria-label="Left words category" style="flex:1; min-width:150px;">
+                            <option value="ai_data" selected>AI &amp; Data</option>
+                        </select>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="generateCombinerWords('left', false)">Generate 10</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="generateCombinerWords('left', true)" title="Generate 10 words via LLM">AI 10</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="clearCombinerWords('left')" title="Empty the left word bank">Clear</button>
+                    </div>
+                    <textarea id="comb-left-words" class="dh-input dh-combiner-textarea" rows="7" oninput="updateCombinerCounter()" style="width:100%; resize:vertical; font-family:ui-monospace, Consolas, monospace; font-size:12px;">smart
+data
+agent
+neural
+automate
+robot
+cogni
+deep
+synapse
+vector</textarea>
+                    <div style="text-align:right; margin-top:4px;">
+                        <span id="comb-left-count" style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">Lines: 10/10</span>
+                    </div>
+                </div>
+                <div>
+                    <label for="comb-right-words" style="display:block; font-size:11.5px; font-weight:700; color:var(--dh-text-main); margin-bottom:6px;">Right Words (max 10)</label>
+                    <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                        <select id="comb-right-cat" class="dh-select" aria-label="Right words category" style="flex:1; min-width:150px;">
+                            <option value="tech_cloud" selected>Tech &amp; Cloud</option>
+                        </select>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="generateCombinerWords('right', false)">Generate 10</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="generateCombinerWords('right', true)" title="Generate 10 words via LLM">AI 10</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="clearCombinerWords('right')" title="Empty the right word bank">Clear</button>
+                    </div>
+                    <textarea id="comb-right-words" class="dh-input dh-combiner-textarea" rows="7" oninput="updateCombinerCounter()" style="width:100%; resize:vertical; font-family:ui-monospace, Consolas, monospace; font-size:12px;">code
+script
+app
+sys
+bit
+workflow
+mind
+bot
+core
+engine</textarea>
+                    <div style="text-align:right; margin-top:4px;">
+                        <span id="comb-right-count" style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">Lines: 10/10</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TLD selection bar -->
+            <div style="margin-top:16px;">
+                <span style="display:block; font-size:10.5px; font-weight:800; letter-spacing:0.6px; color:var(--dh-text-muted); margin-bottom:8px;">SELECT DOMAIN EXTENSION (TLD)</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".com" onclick="selectCombinerTld('.com', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.com</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".ai" onclick="selectCombinerTld('.ai', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.ai</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".si" onclick="selectCombinerTld('.si', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-emerald-600); background:var(--dh-emerald-600); color:#ffffff; font-size:12.5px; font-weight:700; cursor:pointer;">.si</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".net" onclick="selectCombinerTld('.net', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.net</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".org" onclick="selectCombinerTld('.org', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.org</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".io" onclick="selectCombinerTld('.io', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.io</button>
+                    <button type="button" class="comb-tld-pill" data-comb-tld=".app" onclick="selectCombinerTld('.app', this)" style="padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;">.app</button>
+                    <input type="text" id="comb-custom-tld" aria-label="Custom TLD" class="dh-input" style="width:90px; height:32px;" placeholder=".custom" oninput="onCustomCombinerTld(this.value)">
+                </div>
+            </div>
+
+            <!-- Action bar -->
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px; padding-top:14px; border-top:1px solid var(--dh-border);">
+                <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+                    <div id="comb-ready-text" style="font-size:12.5px; color:var(--dh-text-secondary); font-weight:600;">Ready to check <strong>100</strong> domain combinations (<strong>.si</strong>)</div>
+                    <div id="comb-live-chrono" style="display:none; font-size:12px; color:var(--dh-emerald-600); font-weight:700; font-variant-numeric:tabular-nums;">Elapsed: 0.0s</div>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dh-text-secondary); font-weight:600; cursor:pointer;">
+                        <input type="checkbox" id="comb-eval-typesafe"> Score available with TypeSafe Jev
+                    </label>
+                </div>
+                <button type="button" class="dh-btn dh-btn-emerald" id="comb-submit-btn" onclick="runDomainCombinerCheck()">
+                    <svg width="15" height="15"><use href="#icon-sparkle"></use></svg>
+                    <span>COMBINE &amp; CHECK AVAILABILITY</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Results container (hidden until first check) -->
+        <div id="comb-results-container" style="display:none; padding:18px 22px; border-top:1px solid var(--dh-border);">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+                <span class="dh-badge dh-badge-pending" id="comb-badge-total">Total Checked: 0</span>
+                <span class="dh-badge dh-badge-listed" id="comb-badge-avail">Available: 0</span>
+                <span class="dh-badge dh-badge-cf" id="comb-badge-taken">Taken: 0</span>
+                <span class="dh-badge dh-badge-amber" id="comb-badge-unknown">Unknown: 0</span>
+                <span class="dh-badge" id="comb-badge-portfolio" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;">In Portfolio: 0</span>
+                <span class="dh-badge dh-badge-amber" id="comb-badge-duration">Duration (ms): 0</span>
+                <div style="margin-left:auto; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <select id="comb-status-filter" class="dh-select" style="height:32px; width:auto;" onchange="renderCombinerResultsTable()" aria-label="Filter results by status">
+                        <option value="all" selected>All statuses</option>
+                        <option value="available">Available</option>
+                        <option value="unknown">Unknown</option>
+                        <option value="taken">Taken</option>
+                        <option value="in_portfolio">In portfolio</option>
+                    </select>
+                    <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dh-text-secondary); font-weight:600; cursor:pointer;">
+                        <input type="checkbox" id="comb-only-avail" onchange="renderCombinerResultsTable()"> Show Available Only
+                    </label>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="exportCombinerAvailableCsv()">Export Available CSV</button>
+                </div>
+            </div>
+            <!-- Scrollable 520px viewport + sticky header (the 100 rows
+                 no longer stretch the page to 3500px). -->
+            <div class="dh-comb-table-viewport">
+                <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+                    <thead class="dh-comb-thead">
+                        <tr style="border-bottom:2px solid var(--dh-border); text-align:left;">
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);">Domain</th>
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);">Status</th>
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);">Score</th>
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);">Brandability %</th>
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);">Decision</th>
+                            <th style="padding:8px 10px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.5px; color:var(--dh-text-muted);" title="DNRater BIN valuation (manual, 30 coins per lookup)">BIN Est.</th>
+                            <th style="padding:8px 10px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody id="comb-results-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</section>
+
+<script>
+(function () {
+    "use strict";
+
+    function _runAct(key, fn, opts) {
+        return (typeof window._dhRunAction === "function") ? window._dhRunAction(key, fn, opts) : fn();
+    }
+
+    window.WINO_AI_PROVIDERS_CACHE = null;
+    window.WINO_LAST_GENERATED_DOMAINS = [];
+    window.WINO_JEV = { evals: {}, busy: {} };
+    window.WINO_WHOIS_CACHE = {};
+
+    window.winoJevBadgeClass = function (rec) {
+        var r = String(rec || "WATCHLIST").toUpperCase();
+        if (r === "BUY_NOW" || r === "BUY" || r === "RENEW") return "dh-badge-listed";
+        if (r === "SKIP" || r === "PASS" || r === "DROP") return "dh-badge-cf";
+        return "dh-badge-amber";
+    };
+
+    window.winoJevRenderSummaryHtml = function (ev) {
+        if (!ev) return "";
+        if (ev.error) {
+            return '<div style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; font-size:11.5px;">' +
+                "<strong>Jev Error:</strong> " + escapeWinoHtml(ev.error) + "</div>";
+        }
+        var dec = String(ev.recommendation || "WATCHLIST").toUpperCase();
+        var decCls = window.winoJevBadgeClass(dec);
+        var confPct = (ev.confidence_pct != null)
+            ? Number(ev.confidence_pct).toFixed(1) + "%"
+            : (ev.recommendation_confidence != null ? Math.round(Number(ev.recommendation_confidence) * 100) + "%" : "-");
+        var scoreStr = (ev.commercial_score != null) ? Number(ev.commercial_score).toFixed(2) + " / 4.0" : "-";
+        var brandStr = (ev.brandability_probability != null) ? Math.round(Number(ev.brandability_probability) * 100) + "%" : "-";
+        var tmStr = (ev.trademark_safety_probability != null) ? Math.round(Number(ev.trademark_safety_probability) * 100) + "%" : null;
+        var unc = ev.epistemic_uncertainty || {};
+        var rat = ev.rationale || {};
+        var uncNote = (unc.level && unc.level !== "low")
+            ? ' <span class="dh-badge dh-badge-amber" style="font-size:10px;">Uncertainty: ' + escapeWinoHtml(String(unc.level).toUpperCase()) + "</span>"
+            : "";
+        var sumHtml = rat.summary
+            ? '<div style="margin-top:6px; color:var(--dh-text-secondary); font-size:11.5px; line-height:1.45;">' + escapeWinoHtml(rat.summary) + "</div>"
+            : "";
+        var nextHtml = rat.next_step
+            ? '<div style="margin-top:4px; color:var(--dh-text-muted); font-size:11px;"><strong>Next:</strong> ' + escapeWinoHtml(rat.next_step) + "</div>"
+            : "";
+        return (
+            '<div style="margin-top:8px; padding:10px 12px; border-radius:8px; border:1px solid var(--dh-border); background:#ffffff; font-size:12px;">' +
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<span class="dh-badge ' + decCls + '" style="font-weight:800;">Jev: ' + escapeWinoHtml(dec) + " (" + escapeWinoHtml(confPct) + ")</span>" +
+            uncNote +
+            '<span><strong>Score:</strong> <span style="color:#059669; font-weight:700;">' + escapeWinoHtml(scoreStr) + "</span></span>" +
+            '<span><strong>Brandability:</strong> <span style="color:#2563eb; font-weight:700;">' + escapeWinoHtml(brandStr) + "</span></span>" +
+            (tmStr !== null ? '<span><strong>TM Safety:</strong> <span style="color:#0f766e; font-weight:700;">' + escapeWinoHtml(tmStr) + "</span></span>" : "") +
+            "</div>" +
+            sumHtml +
+            nextHtml +
+            "</div>"
+        );
+    };
+
+    window.winoJevEvaluate = function (domain, opts, btn, onDone, onFail) {
+        domain = String(domain || "").trim().toLowerCase();
+        if (!domain) return;
+        if (window.WINO_JEV.busy[domain]) {
+            window.showDhToast("TypeSafe Jev evaluation already in progress for " + domain + ".", true);
+            return;
+        }
+        window.WINO_JEV.busy[domain] = true;
+        var prevLabel = null;
+        if (btn) { prevLabel = btn.innerHTML; btn.innerHTML = "Evaluating\u2026"; }
+        var unlock = function () {
+            delete window.WINO_JEV.busy[domain];
+            if (btn && prevLabel !== null) { btn.innerHTML = prevLabel; }
+        };
+        var o = opts || {};
+        var dnrEst = window.WINO_DNRATER && window.WINO_DNRATER.estimates ? window.WINO_DNRATER.estimates[domain] : null;
+        var whoCache = window.WINO_WHOIS_CACHE ? window.WINO_WHOIS_CACHE[domain] : null;
+        var payload = {
+            domain: domain,
+            mode: o.mode || "acquisition",
+            source_tool: o.source_tool || "wino",
+            trend_topic: o.trend_topic || undefined,
+            context: o.context || o.reasoning || undefined,
+            investment_thesis: o.investment_thesis || undefined,
+            buyer_persona: o.buyer_persona || undefined,
+            ai_estimated_bin_usd: o.ai_estimated_bin_usd != null ? o.ai_estimated_bin_usd : undefined,
+            trademark_risk: o.trademark_risk || undefined,
+            local_heuristic_score: o.local_heuristic_score != null ? o.local_heuristic_score : undefined,
+            availability: o.availability || (whoCache && whoCache.status ? whoCache.status : undefined),
+            dnrater_bin_usd: o.dnrater_bin_usd != null ? o.dnrater_bin_usd : (dnrEst ? dnrEst.bin : undefined)
+        };
+        _runAct("winoJev:" + domain, function () {
+            return fetch("/api/typesafe/evaluate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                body: JSON.stringify(payload)
+            })
+            .then(function (r) {
+                return r.json().then(function (j) { return { status: r.status, j: j }; });
+            })
+            .then(function (res) {
+                unlock();
+                if (res.j && res.j.success) {
+                    window.WINO_JEV.evals[domain] = res.j;
+                    window.showDhToast("Jev verdict for " + domain + ": " + (res.j.recommendation || "DONE") +
+                        (res.j.confidence_pct != null ? " (" + res.j.confidence_pct + "%)" : ""));
+                    if (onDone) onDone(res.j);
+                } else {
+                    var errMsg = (res.j && res.j.error) || "TypeSafe Jev evaluation failed.";
+                    window.showDhToast(errMsg, true);
+                    if (onFail) onFail(res.j || { error: errMsg });
+                }
+            })
+            .catch(function () {
+                unlock();
+                window.showDhToast("Network error during TypeSafe Jev evaluation.", true);
+                if (onFail) onFail({ error: "Network error during TypeSafe Jev evaluation." });
+            });
+        }, { btn: btn, label: "TypeSafe Jev Evaluation", domain: domain });
+    };
+
+    // === DNRater BIN valuation (BATCH-WINO-DN) - strictly manual ===
+    // Estimates live in memory only, keyed by lowercased domain. They are
+    // NEVER triggered by generate/whois/combine: every call below is bound
+    // to an explicit user click (EARS 6). Single-flight per domain (EARS 7).
+    window.WINO_DNRATER = { estimates: {}, busy: {} };
+    window.WINO_DNRATER_SUPPORTED_TLDS = ["ai", "com", "io", "net", "org", "xyz"];
+
+    window.winoDnraterTldSupported = function (domain) {
+        var d = String(domain || "").trim().toLowerCase();
+        var tld = d.split(".").pop() || "";
+        return window.WINO_DNRATER_SUPPORTED_TLDS.indexOf(tld) !== -1;
+    };
+
+    window.winoDnraterFormatBin = function (bin) {
+        return "$" + Number(bin).toLocaleString("en-US", { maximumFractionDigits: 0 });
+    };
+
+    /**
+     * Shared on-demand estimator (3 tools). btn = the clicked button (locked
+     * while in flight, label swapped to "Estimating..."). onDone/onFail are
+     * called with the API body so each tool renders its own UI. The second
+     * click for the same domain is refused BEFORE any request is built.
+     */
+    window.winoDnraterEstimate = function (domain, btn, onDone, onFail) {
+        domain = String(domain || "").trim().toLowerCase();
+        if (!domain) return;
+        if (window.WINO_DNRATER.busy[domain]) {
+            window.showDhToast("An estimate is already in progress for " + domain + " - you do not need to click again.", true);
+            return;
+        }
+        window.WINO_DNRATER.busy[domain] = true;
+        var prevLabel = null;
+        if (btn) { prevLabel = btn.innerHTML; btn.innerHTML = "Estimating\u2026"; }
+        var unlock = function () {
+            delete window.WINO_DNRATER.busy[domain];
+            if (btn && prevLabel !== null) { btn.innerHTML = prevLabel; }
+        };
+        _runAct("winoDnrater:" + domain, function () {
+            return fetch("/api/wino/bin-estimate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                body: JSON.stringify({ domain: domain })
+            })
+            .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+            .then(function (res) {
+                if (res.j && res.j.success) {
+                    window.WINO_DNRATER.estimates[domain] = {
+                        bin: res.j.recommended_bin,
+                        at: res.j.dnrater_estimated_at,
+                        note: res.j.dnrater_note,
+                        usage: res.j.usage || {}
+                    };
+                    unlock();
+                    if (onDone) onDone(res.j);
+                } else {
+                    unlock();
+                    window.showDhToast((res.j && res.j.error) || (typeof window._dhPlainHttp === "function" ? window._dhPlainHttp(res.status) : "The estimate failed."), true);
+                    if (onFail) onFail(res.j);
+                }
+            })
+            .catch(function () {
+                unlock();
+                window.showDhToast("The estimate could not be started. Check your connection and try again.", true);
+                if (onFail) onFail(null);
+            });
+        }, { btn: btn, label: "DNRater Estimate", domain: domain });
+    };
+    window.COMBINER_STATE = { tld: ".si", lastPillTld: ".si", presets: null, results: null };
+
+    var COMB_PILL_INACTIVE = "padding:7px 16px; border-radius:999px; border:1px solid var(--dh-border); background:#ffffff; color:var(--dh-text-main); font-size:12.5px; font-weight:700; cursor:pointer;";
+    var COMB_PILL_ACTIVE = "padding:7px 16px; border-radius:999px; border:1px solid var(--dh-emerald-600); background:var(--dh-emerald-600); color:#ffffff; font-size:12.5px; font-weight:700; cursor:pointer;";
+
+    function escapeWinoHtml(s) {
+        return String(s == null ? "" : s)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    window.loadWinoStatus = function () {
+        fetch("/api/ai/providers", { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data || !data.providers) return;
+                window.WINO_AI_PROVIDERS_CACHE = data;
+                var pSel = document.getElementById("wino-ai-provider");
+                var activeP = data.active_provider || "gemini";
+                if (pSel) {
+                    pSel.innerHTML = Object.keys(data.providers).map(function (k) {
+                        var p = data.providers[k];
+                        var statusTag = p.configured ? "(Configured)" : "(Key missing)";
+                        var selected = k === activeP ? " selected" : "";
+                        return '<option value="' + escapeWinoHtml(k) + '"' + selected + ">" +
+                               escapeWinoHtml(p.label) + " " + statusTag + "</option>";
+                    }).join("");
+                }
+                updateWinoModelDropdown(activeP);
+
+                var chip = document.getElementById("wino-active-ai-chip");
+                if (chip) {
+                    var actObj = data.providers[activeP] || {};
+                    // For Custom AI, the Base URL (never the key) is shown in the chip.
+                    var baseNote = (activeP === "custom" && actObj.base_url) ? " | Base: " + actObj.base_url : "";
+                    chip.textContent = "AI: " + actObj.label + " (" + (data.active_model || ".env model") + ")" + baseNote;
+                    chip.className = "dh-badge " + (actObj.configured ? "dh-badge-listed" : "dh-badge-amber");
+                }
+            })
+            .catch(function () {});
+
+        fetch("/api/typesafe/status", { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (res) {
+                var tsChip = document.getElementById("wino-typesafe-chip");
+                if (!tsChip) return;
+                var st = (res && res.status) || {};
+                if (st.status === "ok") {
+                    tsChip.textContent = "TypeSafe Jev: " + (st.current_model || "jev-latest") + " (Active)";
+                    tsChip.className = "dh-badge dh-badge-listed";
+                } else if (st.status === "not_configured") {
+                    tsChip.textContent = "TypeSafe Jev: Not configured (.env)";
+                    tsChip.className = "dh-badge dh-badge-amber";
+                } else {
+                    tsChip.textContent = "TypeSafe Jev: Key error";
+                    tsChip.className = "dh-badge dh-badge-cf";
+                }
+            })
+            .catch(function () {});
+
+        fetch("/api/wino/status", { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (st) {
+                if (!st) return;
+                var newsChip = document.getElementById("wino-news-chip");
+                if (newsChip && st.news) {
+                    var cfgCount = Object.keys(st.news).filter(function (k) { return st.news[k].configured; }).length;
+                    // Dynamic denominator (5 sources, extensible without touching the UI).
+                    newsChip.textContent = "News APIs: " + cfgCount + "/" + Object.keys(st.news).length + " configured";
+                }
+            })
+            .catch(function () {});
+
+        // Full source catalog (builtins + customs) -> checkable chips.
+        window.reloadWinoNewsSources();
+    };
+
+    /* ================= NEWS SOURCES, STRATEGY & CUSTOM API ================= */
+
+    window.WINO_NEWS_SOURCES_CACHE = null;
+
+    window.winoJumpTo = function (targetId) {
+        var el = document.getElementById(targetId);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    window.reloadWinoNewsSources = function () {
+        fetch("/api/wino/news-sources", { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (cat) {
+                if (!cat || !cat.success) return;
+                window.WINO_NEWS_SOURCES_CACHE = cat;
+                renderWinoNewsSourceChips(cat);
+            })
+            .catch(function () {});
+    };
+
+    function renderWinoNewsSourceChips(cat) {
+        var box = document.getElementById("wino-news-source-chips");
+        if (!box) return;
+        var chips = [];
+        var builtins = cat.builtins || {};
+        Object.keys(builtins).forEach(function (k) {
+            var b = builtins[k];
+            var ok = !!b.configured;
+            var status = ok
+                ? '<span class="wino-src-status ok">Ready</span>'
+                : '<span class="wino-src-status warn">Key missing</span>';
+            chips.push(
+                '<span class="wino-src-chip">' +
+                '<label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">' +
+                '<input type="checkbox" data-key="' + escapeWinoHtml(k) + '"' + (ok ? " checked" : " disabled") + ">" +
+                "<strong>" + escapeWinoHtml(b.name || k) + "</strong></label>" +
+                '<span class="wino-src-meta" title="Used today / daily limit">' +
+                    escapeWinoHtml((b.used_today || 0) + "/" + (b.daily_limit || 0) + " today") + "</span>" +
+                status +
+                '<button type="button" class="wino-src-test" data-key="' + escapeWinoHtml(k) + '"' + (ok ? "" : " disabled") +
+                    ' title="Live test (1 real request, counts toward the daily quota)">TEST</button>' +
+                "</span>"
+            );
+        });
+        (cat.customs || []).forEach(function (c) {
+            var key = "custom:" + c.id;
+            var status;
+            if (!c.enabled) {
+                status = '<span class="wino-src-status err">Disabled</span>';
+            } else if (c.last_test_ok === true) {
+                status = '<span class="wino-src-status ok">Last test OK</span>';
+            } else if (c.last_test_ok === false) {
+                status = '<span class="wino-src-status warn">Last test failed</span>';
+            } else {
+                status = '<span class="wino-src-status muted">Not tested</span>';
+            }
+            chips.push(
+                '<span class="wino-src-chip">' +
+                '<label style="display:inline-flex; align-items:center; gap:6px; cursor:' + (c.enabled ? "pointer" : "not-allowed") + ';">' +
+                '<input type="checkbox" data-key="' + escapeWinoHtml(key) + '"' + (c.enabled ? " checked" : " disabled") + ">" +
+                "<strong>" + escapeWinoHtml(c.name) + "</strong></label>" +
+                (c.api_key_masked
+                    ? '<span class="wino-src-meta" title="Encrypted API key (masked)">' + escapeWinoHtml(c.api_key_masked) + "</span>"
+                    : "") +
+                '<span class="wino-src-meta" title="Daily limit">' + escapeWinoHtml(String(c.daily_limit || 0)) + "/day</span>" +
+                status +
+                '<button type="button" class="wino-src-test" data-key="' + escapeWinoHtml(key) + '"' + (c.enabled ? "" : " disabled") +
+                    ' title="Live test (1 real request, counts toward the daily quota)">TEST</button>' +
+                '<button type="button" class="wino-src-del" data-custom-id="' + c.id + '" title="Delete this custom news API">&times;</button>' +
+                "</span>"
+            );
+        });
+        if (!chips.length) {
+            box.innerHTML = '<span style="font-size:12px; color:var(--dh-text-muted);">No news source configured yet.</span>';
+            return;
+        }
+        box.innerHTML = chips.join("");
+        // Event delegation (no data interpolation in onclick).
+        var testBtns = box.querySelectorAll(".wino-src-test");
+        for (var i = 0; i < testBtns.length; i++) {
+            testBtns[i].addEventListener("click", function () {
+                window.winoQuickTestSource(this.getAttribute("data-key"));
+            });
+        }
+        var delBtns = box.querySelectorAll(".wino-src-del");
+        for (var j = 0; j < delBtns.length; j++) {
+            delBtns[j].addEventListener("click", function () {
+                window.winoDeleteCustomNews(Number(this.getAttribute("data-custom-id")));
+            });
+        }
+    }
+
+    window.winoQuickTestSource = function (providerKey) {
+        var btns = document.querySelectorAll(".wino-src-test[data-key='" + providerKey + "']");
+        for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; btns[i].textContent = "..."; }
+        _runAct("winoTestSrc:" + providerKey, function () {
+            return fetch("/api/wino/news-sources/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ provider: providerKey })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.success) {
+                    var msg = (res.name || providerKey) + " OK - " + (res.article_count || 0) + " articles - " + (res.latency_ms || 0) + " ms";
+                    if (res.sample_title) msg += " - " + res.sample_title;
+                    window.showDhToast(msg);
+                } else {
+                    window.showDhToast((res && res.error) || "News source test failed.", true);
+                }
+                window.reloadWinoNewsSources();
+            })
+            .catch(function (err) {
+                window.showDhToast("Network error: " + err, true);
+                window.reloadWinoNewsSources();
+            });
+        }, { btn: btns[0] || null, label: "Test News Source" });
+    };
+
+    window.winoToggleCustomForm = function (force) {
+        var form = document.getElementById("wino-custom-news-form");
+        if (!form) return;
+        var show = (typeof force === "boolean") ? force : form.style.display === "none";
+        form.style.display = show ? "block" : "none";
+        if (show) {
+            var nameEl = document.getElementById("wino-cn-name");
+            if (nameEl) nameEl.focus();
+        }
+    };
+
+    window.winoCustomAuthParamToggle = function () {
+        var sel = document.getElementById("wino-cn-auth");
+        var wrap = document.getElementById("wino-cn-auth-param-wrap");
+        if (!sel || !wrap) return;
+        wrap.style.display = (sel.value === "query" || sel.value === "header") ? "block" : "none";
+    };
+
+    function winoClearCustomForm() {
+        var els = ["wino-cn-name", "wino-cn-url", "wino-cn-auth-param", "wino-cn-key"];
+        for (var i = 0; i < els.length; i++) {
+            var el = document.getElementById(els[i]);
+            if (el) el.value = "";
+        }
+        var auth = document.getElementById("wino-cn-auth");
+        if (auth) auth.value = "none";
+        var limit = document.getElementById("wino-cn-limit");
+        if (limit) limit.value = "100";
+        window.winoCustomAuthParamToggle();
+        window.winoToggleCustomForm(false);
+    }
+
+    window.winoSaveCustomNews = function (andTest) {
+        var nameEl = document.getElementById("wino-cn-name");
+        var urlEl = document.getElementById("wino-cn-url");
+        var authEl = document.getElementById("wino-cn-auth");
+        var paramEl = document.getElementById("wino-cn-auth-param");
+        var keyEl = document.getElementById("wino-cn-key");
+        var limitEl = document.getElementById("wino-cn-limit");
+        var body = {
+            name: (nameEl && nameEl.value || "").trim(),
+            url: (urlEl && urlEl.value || "").trim(),
+            auth_type: authEl ? authEl.value : "none",
+            auth_param: (paramEl && paramEl.value || "").trim(),
+            daily_limit: limitEl ? (parseInt(limitEl.value, 10) || 100) : 100,
+            enabled: true
+        };
+        if (keyEl && keyEl.value) body.api_key = keyEl.value;
+        if (!body.name || !body.url) {
+            window.showDhToast("Name and Feed URL are required.", true);
+            return;
+        }
+        var saveBtn = document.getElementById("wino-cn-save-btn");
+        var testBtn = document.getElementById("wino-cn-save-test-btn");
+        if (saveBtn) saveBtn.disabled = true;
+        if (testBtn) testBtn.disabled = true;
+        _runAct("winoSaveCustomNews", function () {
+            return fetch("/api/wino/custom-news", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify(body)
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (saveBtn) saveBtn.disabled = false;
+                if (testBtn) testBtn.disabled = false;
+                if (!res || !res.success || !res.custom) {
+                    window.showDhToast((res && res.error) || "Unable to save the custom news API.", true);
+                    return;
+                }
+                var cid = res.custom.id;
+                var cname = res.custom.name;
+                if (!andTest) {
+                    window.showDhToast("Custom news API \"" + cname + "\" saved.");
+                    winoClearCustomForm();
+                    window.reloadWinoNewsSources();
+                    return;
+                }
+                if (testBtn) testBtn.textContent = "Testing live...";
+                return fetch("/api/wino/news-sources/test", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Accept: "application/json" },
+                    body: JSON.stringify({ provider: "custom:" + cid })
+                }).then(function (r2) { return r2.json(); }).then(function (tst) {
+                    if (testBtn) testBtn.textContent = "Save & Test API";
+                    if (tst && tst.success) {
+                        var msg = cname + " OK - " + (tst.article_count || 0) + " articles - " + (tst.latency_ms || 0) + " ms";
+                        if (tst.sample_title) msg += " - " + tst.sample_title;
+                        window.showDhToast(msg);
+                    } else {
+                        window.showDhToast((tst && tst.error) || "Live test failed (the source was saved - check its chip).", true);
+                    }
+                    winoClearCustomForm();
+                    window.reloadWinoNewsSources();
+                });
+            })
+            .catch(function (err) {
+                if (saveBtn) saveBtn.disabled = false;
+                if (testBtn) { testBtn.disabled = false; testBtn.textContent = "Save & Test API"; }
+                window.showDhToast("Network error: " + err, true);
+            });
+        }, { btn: andTest ? testBtn : saveBtn, label: "Save Custom News API" });
+    };
+
+    window.winoDeleteCustomNews = function (customId) {
+        if (!customId || !window.confirm("Delete this custom news API?")) return;
+        fetch("/api/wino/custom-news/" + customId, { method: "DELETE", headers: { Accept: "application/json" } })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.success) {
+                    window.showDhToast("Custom news API deleted.");
+                    window.reloadWinoNewsSources();
+                } else {
+                    window.showDhToast((res && res.error) || "Unable to delete the custom news API.", true);
+                }
+            })
+            .catch(function (err) {
+                window.showDhToast("Network error: " + err, true);
+            });
+    };
+
+    function updateWinoModelDropdown(providerKey) {
+        var mSel = document.getElementById("wino-ai-model");
+        if (!mSel) return;
+        var data = window.WINO_AI_PROVIDERS_CACHE;
+        var pObj = (data && data.providers && data.providers[providerKey]) || {};
+
+        // For Custom AI, show the Base URL under the select (never a secret).
+        var noteEl = document.getElementById("wino-base-url-note");
+        if (noteEl) {
+            if (providerKey === "custom" && pObj.base_url) {
+                noteEl.style.display = "block";
+                noteEl.textContent = "Base URL: " + pObj.base_url + " (CUSTOM_AI_BASE_URL)";
+            } else {
+                noteEl.style.display = "none";
+                noteEl.textContent = "";
+            }
+        }
+
+        var models = pObj.models || [];
+        var curModel = (data && data.saved_preferences && data.saved_preferences.model) || pObj.current_model || models[0] || "";
+
+        if (!models.length && curModel) {
+            models = [curModel];
+        }
+
+        if (models.length > 0) {
+            mSel.innerHTML = models.map(function (m) {
+                var selected = m === curModel ? " selected" : "";
+                return '<option value="' + escapeWinoHtml(m) + '"' + selected + ">" + escapeWinoHtml(m) + "</option>";
+            }).join("");
+        } else {
+            mSel.innerHTML = '<option value="">No model in ' + escapeWinoHtml(pObj.model_env || "*_MODEL") + ' (.env)</option>';
+        }
+    }
+
+    window.onWinoProviderChange = function () {
+        var pSel = document.getElementById("wino-ai-provider");
+        if (!pSel) return;
+        updateWinoModelDropdown(pSel.value);
+    };
+
+    window.runWinoDomainGenerator = function () {
+        var btn = document.getElementById("wino-generate-btn");
+        if (btn) {
+            btn.innerHTML = "<span>Jev Analysis &amp; Evaluation in progress...</span>";
+        }
+        // Fail-Loud: a new run dismisses the previous failure panel.
+        var errPanel = document.getElementById("wino-generate-error");
+        if (errPanel) errPanel.style.display = "none";
+
+        var providerVal = document.getElementById("wino-ai-provider").value;
+        var modelVal = document.getElementById("wino-ai-model").value;
+
+        var payload = {
+            time_range: document.getElementById("wino-time-range").value,
+            fetch_depth: document.getElementById("wino-fetch-depth").value,
+            tld: document.getElementById("wino-tld").value.trim() || ".com",
+            max_words: parseInt(document.getElementById("wino-max-words").value, 10) || 2,
+            domain_count: parseInt(document.getElementById("wino-domain-count").value, 10) || 10,
+            provider: providerVal,
+            model: modelVal,
+            evaluate_typesafe: true,
+            async_job: true
+        };
+
+        // Checked news sources + strategy (none checked = all sources).
+        var checkedKeys = [];
+        var chipBoxes = document.querySelectorAll("#wino-news-source-chips input[type='checkbox']");
+        for (var ci = 0; ci < chipBoxes.length; ci++) {
+            if (chipBoxes[ci].checked) checkedKeys.push(chipBoxes[ci].getAttribute("data-key"));
+        }
+        if (checkedKeys.length) payload.news_providers = checkedKeys;
+        var stratSel = document.getElementById("wino-news-strategy");
+        payload.news_strategy = stratSel ? stratSel.value : "all_selected";
+
+        function resetWinoBtn() {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<svg width="15" height="15"><use href="#icon-sparkle"></use></svg><span>Generate via AI</span>';
+            }
+        }
+
+        // PERSISTENT error panel (anti-silent-failure): the EXACT message is
+        // kept visible with a Retry button - never a toast that evaporates.
+        function showWinoGenerateError(msg) {
+            resetWinoBtn();
+            var p = document.getElementById("wino-generate-error");
+            var t = document.getElementById("wino-generate-error-text");
+            if (p && t) {
+                t.textContent = String(msg || "Error during Wino generation.");
+                p.style.display = "block";
+            }
+        }
+
+        _runAct("winoGenerate", function () {
+            return fetch("/api/wino/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify(payload)
+        })
+            .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+            .then(function (resp) {
+                var res = resp.body;
+                if (!res) {
+                    showWinoGenerateError("HTTP " + resp.status + " - empty response from /api/wino/generate.");
+                    return;
+                }
+                if (res.success && res.async && res.job_id) {
+                    // ANTI-504 path: the server job carries the full result.
+                    // pollJob keeps the button locked (the promise it feeds
+                    // only settles on the job's terminal state), shows the
+                    // real job progress in #dh-op-pill (Operation Center),
+                    // and hands over the raw result / raw error.
+                    return new Promise(function (resolve) {
+                        pollJob(res.job_id,
+                            function (result) {
+                                resetWinoBtn();
+                                renderWinoResults((result && result.data) || result || {});
+                                resolve();
+                            },
+                            function (errMsg) {
+                                showWinoGenerateError(errMsg || "The AI Trend Hunter job failed. Your data is safe - you can retry it.");
+                                resolve();
+                            },
+                            { label: "AI Trend Hunter", intervalMs: 2000 });
+                    });
+                }
+                // Synchronous fallback (legacy server without async support).
+                resetWinoBtn();
+                if (!res.success) {
+                    showWinoGenerateError(res.error || ("HTTP " + resp.status + " - Wino generation failed."));
+                    return;
+                }
+                renderWinoResults(res.data || res);
+            })
+            .catch(function (err) {
+                showWinoGenerateError("Wino network error: " + err);
+            });
+        }, { btn: btn, label: "AI Trend Hunter" });
+    };
+
+    function renderWinoResults(data) {
+        var wrap = document.getElementById("wino-results-container");
+        if (wrap) wrap.style.display = "block";
+
+        var summaryEl = document.getElementById("wino-exec-summary");
+        if (summaryEl) summaryEl.textContent = data.executiveSummary || "";
+
+        var aiBadge = document.getElementById("wino-ai-used-badge");
+        if (aiBadge && data.ai_used) {
+            aiBadge.textContent = "Generation: " + (data.ai_used.provider || "AI").toUpperCase() +
+                                  " (" + (data.ai_used.model || ".env model") + ")" +
+                                  (data.typesafe_active ? " | Evaluation: TypeSafe Jev System One" : "");
+        }
+
+        var countBadge = document.getElementById("wino-articles-count-badge");
+        if (countBadge && data.news_summary) {
+            countBadge.textContent = (data.news_summary.articlesCount || 0) + " articles analyzed";
+        }
+
+        // Badges: which news API(s) provided the articles + strategy.
+        var providedBox = document.getElementById("wino-news-provided-by");
+        if (providedBox && data.news_summary) {
+            var provided = data.news_summary.sourcesSucceeded || [];
+            var failed = data.news_summary.sourcesFailed || [];
+            var strat = (data.config && data.config.news_strategy) === "rotate" ? "Smart Rotation" : "Combined";
+            if (provided.length || failed.length) {
+                providedBox.style.display = "block";
+                providedBox.innerHTML =
+                    '<span style="font-size:11px; font-weight:700; color:var(--dh-text-muted); margin-right:2px;">' + strat + " - News from:</span> " +
+                    provided.map(function (s) {
+                        return '<span class="dh-badge dh-badge-listed" style="font-size:10.5px; font-weight:800;">' + escapeWinoHtml(s) + "</span>";
+                    }).join(" ") +
+                    failed.map(function (f) {
+                        return '<span class="dh-badge dh-badge-amber" style="font-size:10.5px; font-weight:800;" title="' + escapeWinoHtml(f.reason || "") + '">' +
+                               escapeWinoHtml(f.source) + " (failed)</span>";
+                    }).join(" ");
+            }
+        }
+
+        var trendsBox = document.getElementById("wino-trends-pills");
+        if (trendsBox) {
+            trendsBox.innerHTML = (data.extractedTrends || []).map(function (t) {
+                return '<span class="dh-badge dh-badge-purple">' + escapeWinoHtml(t) + "</span>";
+            }).join("");
+        }
+
+        var grid = document.getElementById("wino-domains-grid");
+        if (!grid) return;
+
+        window.WINO_LAST_GENERATED_DOMAINS = data.domains || [];
+
+        grid.innerHTML = (data.domains || []).map(function (item, idx) {
+            var dom = item.domain || "";
+            var tev = window.WINO_JEV.evals[String(dom).toLowerCase()] || item.typesafe_eval;
+            var decisionBadge = "";
+            var metricsBlock = "";
+
+            if (tev) {
+                var dec = String(tev.recommendation || "WATCHLIST").toUpperCase();
+                var decCls = window.winoJevBadgeClass(dec);
+                var confTxt = (tev.confidence_pct != null)
+                    ? " (" + Number(tev.confidence_pct).toFixed(0) + "%)"
+                    : (tev.recommendation_confidence ? " (" + Math.round(tev.recommendation_confidence * 100) + "%)" : "");
+                decisionBadge = '<span class="dh-badge ' + decCls + '" style="font-size:11px; font-weight:800;" title="TypeSafe Jev Recommendation">' +
+                                escapeWinoHtml(dec) + confTxt + "</span>";
+
+                var scoreStr = tev.commercial_score !== null && tev.commercial_score !== undefined
+                    ? Number(tev.commercial_score).toFixed(2) + " / 4"
+                    : "-";
+                var brandStr = tev.brandability_probability !== null && tev.brandability_probability !== undefined
+                    ? Math.round(Number(tev.brandability_probability) * 100) + "%"
+                    : "-";
+                var tmBadge = (tev.trademark_safety_probability !== null && tev.trademark_safety_probability !== undefined)
+                    ? '<div><strong>TM Safety:</strong> <span style="color:#0f766e; font-weight:700;">' + Math.round(Number(tev.trademark_safety_probability) * 100) + "%</span></div>"
+                    : "";
+
+                metricsBlock =
+                    '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#ffffff; border:1px solid var(--dh-border); border-radius:8px; font-size:11.5px; margin:8px 0;">' +
+                    '<div><strong>Commercial Score:</strong> <span style="color:#059669; font-weight:700;">' + scoreStr + "</span></div>" +
+                    '<div><strong>Brandability:</strong> <span style="color:#2563eb; font-weight:700;">' + brandStr + "</span></div>" +
+                    tmBadge +
+                    "</div>";
+                if (tev.rationale && tev.rationale.summary) {
+                    metricsBlock += '<div style="font-size:11.5px; color:var(--dh-text-muted); margin-bottom:6px;">' + escapeWinoHtml(tev.rationale.summary) + "</div>";
+                }
+            }
+
+            var instMetaBits = [];
+            if (item.buyer_persona) {
+                instMetaBits.push("<span><strong>Buyer:</strong> " + escapeWinoHtml(item.buyer_persona) + "</span>");
+            }
+            if (item.estimated_retail_bin != null) {
+                instMetaBits.push("<span><strong>Est. Retail:</strong> $" + Number(item.estimated_retail_bin).toLocaleString("en-US", { maximumFractionDigits: 0 }) + "</span>");
+            }
+            if (item.trademark_risk) {
+                instMetaBits.push("<span><strong>TM Risk:</strong> " + escapeWinoHtml(String(item.trademark_risk).toUpperCase()) + "</span>");
+            }
+            var instMetaHtml = instMetaBits.length
+                ? '<div style="display:flex; gap:10px; flex-wrap:wrap; font-size:11px; color:var(--dh-text-muted); margin-top:4px;">' + instMetaBits.join("") + "</div>"
+                : "";
+            var thesisHtml = (item.investment_thesis && item.investment_thesis !== item.reasoning)
+                ? '<p style="font-size:11.5px; color:var(--dh-text-muted); margin-top:4px; line-height:1.45;"><strong>Thesis:</strong> ' + escapeWinoHtml(item.investment_thesis) + "</p>"
+                : "";
+
+            return (
+                '<div style="border:1px solid var(--dh-border); border-radius:12px; padding:16px; background:var(--dh-bg-subtle); display:flex; flex-direction:column; justify-content:space-between; gap:10px;" data-wino-domain="' + escapeWinoHtml(dom) + '">' +
+                "<div>" +
+                '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">' +
+                '<span style="font-size:16px; font-weight:800; color:var(--dh-text-main);">' + escapeWinoHtml(dom) + "</span>" +
+                '<div style="display:flex; align-items:center; gap:6px;" id="wino-badges-' + idx + '">' +
+                decisionBadge +
+                '<span class="dh-badge dh-badge-pending" id="wino-avail-' + idx + '" style="font-size:10px;">Not checked</span>' +
+                "</div>" +
+                "</div>" +
+                '<div style="font-size:11.5px; font-weight:700; color:var(--dh-emerald-600); margin-bottom:4px;">' + escapeWinoHtml(item.trendTopic || "Trend") + "</div>" +
+                '<p style="font-size:12px; color:var(--dh-text-secondary); line-height:1.5;">' + escapeWinoHtml(item.reasoning || "") + "</p>" +
+                thesisHtml +
+                instMetaHtml +
+                '<div id="wino-jev-box-' + idx + '">' + metricsBlock + "</div>" +
+                '<div class="dh-dnr-card" id="wino-dnr-' + idx + '" style="display:none;"></div>' +
+                "</div>" +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-top:8px; border-top:1px solid var(--dh-border);">' +
+                // Zero interpolation of the domain in onclick (data-domain/data-idx).
+                '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline" data-domain="' + escapeWinoHtml(dom) + '" data-idx="' + idx + '" onclick="probeWinoDomainCard(this.getAttribute(\'data-domain\'), Number(this.getAttribute(\'data-idx\')))">Check WHOIS</button>' +
+                '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline" data-domain="' + escapeWinoHtml(dom) + '" data-idx="' + idx + '" title="Evaluate with TypeSafe Jev (acquisition dossier)" onclick="winoHunterJevEvaluate(this)">' + (tev ? "Re-eval Jev" : "Eval Jev") + "</button>" +
+                '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" data-domain="' + escapeWinoHtml(dom) + '" data-idx="' + idx + '" title="DNRater valuation - 30 coins per lookup. Manual: nothing is estimated until you click." onclick="winoHunterEstimate(this)">Estimate BIN</button>' +
+                '<button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="addWinoDomainDirectToCrm(' + idx + ', this)">Add to CRM</button>' +
+                "</div>" +
+                "</div>" +
+                "</div>"
+            );
+        }).join("");
+
+        // Smooth auto-scroll to the results (under the Hunter card).
+        var resultsWrap = document.getElementById("wino-results-container");
+        if (resultsWrap) resultsWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    window.probeWinoDomainCard = function (domainName, idx) {
+        var badge = document.getElementById("wino-avail-" + idx);
+        if (badge) badge.textContent = "RDAP...";
+        fetch("/api/wino/whois?domain=" + encodeURIComponent(domainName), { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                var rData = (res && res.result) || res;
+                if (rData && domainName) {
+                    window.WINO_WHOIS_CACHE[String(domainName).toLowerCase()] = rData;
+                }
+                if (!badge) return;
+                // 3 distinct states: Available / Unknown (registry inconclusive) / Taken.
+                if (rData && rData.available === true) {
+                    badge.className = "dh-badge dh-badge-listed";
+                    badge.textContent = "Available";
+                } else if (!rData || rData.available === null || rData.available === undefined || rData.status === "unknown") {
+                    badge.className = "dh-badge dh-badge-amber";
+                    badge.textContent = "Unknown";
+                    badge.title = (rData && rData.note) ? rData.note : "Registry lookup inconclusive";
+                } else {
+                    badge.className = "dh-badge dh-badge-cf";
+                    badge.textContent = "Taken (" + ((rData && rData.registrar) || "RDAP") + ")";
+                }
+            })
+            .catch(function () {
+                // Network/RDAP failure = registry inconclusive (not a misleading "Taken").
+                if (badge) {
+                    badge.className = "dh-badge dh-badge-amber";
+                    badge.textContent = "Unknown";
+                    badge.title = "RDAP request failed";
+                }
+            });
+    };
+
+    window.winoHunterJevEvaluate = function (btn) {
+        var dom = btn.getAttribute("data-domain");
+        var idx = Number(btn.getAttribute("data-idx"));
+        if (!dom) return;
+        var item = (window.WINO_LAST_GENERATED_DOMAINS || [])[idx] || {};
+        window.winoJevEvaluate(dom, {
+            mode: "acquisition",
+            source_tool: "wino_hunter",
+            trend_topic: item.trendTopic,
+            context: item.investment_thesis || item.reasoning,
+            investment_thesis: item.investment_thesis,
+            buyer_persona: item.buyer_persona,
+            ai_estimated_bin_usd: item.estimated_retail_bin,
+            trademark_risk: item.trademark_risk
+        }, btn, function (ev) {
+            item.typesafe_eval = ev;
+            var box = document.getElementById("wino-jev-box-" + idx);
+            if (box) box.innerHTML = window.winoJevRenderSummaryHtml(ev);
+            var badges = document.getElementById("wino-badges-" + idx);
+            if (badges) {
+                var availEl = document.getElementById("wino-avail-" + idx);
+                var dec = String(ev.recommendation || "WATCHLIST").toUpperCase();
+                var confTxt = ev.confidence_pct != null ? " (" + Number(ev.confidence_pct).toFixed(0) + "%)" : "";
+                var badgeHtml = '<span class="dh-badge ' + window.winoJevBadgeClass(dec) + '" style="font-size:11px; font-weight:800;" title="TypeSafe Jev Recommendation">' +
+                    escapeWinoHtml(dec) + confTxt + "</span>";
+                badges.innerHTML = badgeHtml + (availEl ? availEl.outerHTML : "");
+            }
+            btn.textContent = "Re-eval Jev";
+        }, function (errObj) {
+            var box = document.getElementById("wino-jev-box-" + idx);
+            if (box && errObj) box.innerHTML = window.winoJevRenderSummaryHtml(errObj);
+        });
+    };
+
+    window.checkAllWinoGeneratedWhois = function () {
+        _runAct("winoWhoisAll", function () {
+            var reqs = [];
+            document.querySelectorAll("[data-wino-domain]").forEach(function (card, idx) {
+                var dom = card.getAttribute("data-wino-domain");
+                if (dom) reqs.push(Promise.resolve(window.probeWinoDomainCard(dom, idx)));
+            });
+            return Promise.all(reqs);
+        }, { label: "Verify All WHOIS / RDAP" });
+    };
+
+    window.checkSingleWinoWhois = function () {
+        var input = document.getElementById("wino-direct-whois-input");
+        var box = document.getElementById("wino-direct-whois-result");
+        var dom = input ? input.value.trim().toLowerCase() : "";
+        if (!dom || !box) return;
+        box.style.display = "block";
+        box.textContent = "DNS-over-HTTPS + RDAP query in progress for " + dom + "...";
+
+        _runAct("winoWhois:" + dom, function () {
+            return fetch("/api/wino/whois?domain=" + encodeURIComponent(dom), { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                var rData = (res && res.result) || res;
+                if (rData) {
+                    window.WINO_WHOIS_CACHE[dom] = rData;
+                }
+                // 3 states: AVAILABLE / UNKNOWN (VERIFY MANUALLY) / ALREADY REGISTERED.
+                var statusLabel, statusColor;
+                if (rData && rData.available === true) {
+                    statusLabel = "AVAILABLE";
+                    statusColor = "#059669";
+                } else if (!rData || rData.available === null || rData.available === undefined || rData.status === "unknown") {
+                    statusLabel = "UNKNOWN (VERIFY MANUALLY)";
+                    statusColor = "#b45309";
+                } else {
+                    statusLabel = "ALREADY REGISTERED";
+                    statusColor = "#e11d48";
+                }
+                var existingJev = window.WINO_JEV.evals[dom];
+                box.innerHTML =
+                    "<strong>" + escapeWinoHtml(rData && rData.domain ? rData.domain : dom) + " : </strong>" +
+                    "<strong style=\"color:" + statusColor + ";\">" + statusLabel + "</strong> : " +
+                    escapeWinoHtml((rData && (rData.details || rData.note)) || "") +
+                    (rData && rData.expirationDate ? " (Expiration: " + escapeWinoHtml(rData.expirationDate) + ")" : "") +
+                    winoDnrWhoisEstimateHtml(dom) +
+                    '<div id="wino-whois-jev-result">' + (existingJev ? window.winoJevRenderSummaryHtml(existingJev) : "") + "</div>";
+            })
+            .catch(function () {
+                box.textContent = "Unable to verify " + dom + ".";
+            });
+        }, { label: "WHOIS Check", domain: dom });
+    };
+
+    // === BATCH-WINO-DN: Instant WHOIS estimate (Tool 2) ===
+    // Rendered under the availability badge. The button is disabled with an
+    // explanatory tooltip when the TLD is not in the DNRater coverage.
+    function winoDnrWhoisEstimateHtml(dom) {
+        var est = window.WINO_DNRATER.estimates[String(dom).toLowerCase()];
+        var label, cls;
+        if (est) { label = "Re-estimate BIN"; cls = "dh-btn-outline"; }
+        else { label = "Estimate BIN (30 coins)"; cls = "dh-btn-dark"; }
+        var btn = '<button type="button" class="dh-btn dh-btn-sm ' + cls + ' dh-dnr-btn" data-domain="' +
+            escapeWinoHtml(String(dom).toLowerCase()) + '" onclick="winoWhoisEstimate(this)">' + label + "</button>";
+        var price = est
+            ? ' <span class="dh-dnr-price" title="DNRater recommended resale BIN - estimated ' + escapeWinoHtml(String(est.at || "")) + '">' + window.winoDnraterFormatBin(est.bin) + "</span>"
+            : "";
+        var jevBtn = '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline" data-domain="' +
+            escapeWinoHtml(String(dom).toLowerCase()) + '" onclick="winoWhoisJevEvaluate(this)">Evaluate with Jev</button>';
+        if (!winoDnraterTldSupported(dom)) {
+            var tld = String(dom || "").toLowerCase().split(".").pop() || "";
+            return '<div class="dh-dnr-whois"><button type="button" class="dh-btn dh-btn-sm dh-btn-outline" disabled title="TLD .' + escapeWinoHtml(tld) +
+                '" is not supported by DNRater (supported: .ai, .com, .io, .net, .org, .xyz) - no coins would be spent.">' +
+                "Estimate BIN (TLD not supported)</button> " + jevBtn + "</div>";
+        }
+        return '<div class="dh-dnr-whois"><span class="dh-dnr-whois-label">BIN valuation:</span>' + price + btn + " " + jevBtn + "</div>";
+    }
+
+    window.winoWhoisJevEvaluate = function (btn) {
+        var dom = btn.getAttribute("data-domain");
+        if (!dom) return;
+        var who = window.WINO_WHOIS_CACHE[String(dom).toLowerCase()] || {};
+        window.winoJevEvaluate(dom, {
+            mode: "acquisition",
+            source_tool: "instant_whois",
+            availability: who.status || (who.available === true ? "available" : (who.available === false ? "taken" : "unknown")),
+            context: "Instant WHOIS / RDAP domain candidate check (" + (who.details || "availability check") + ")"
+        }, btn, function (ev) {
+            var box = document.getElementById("wino-whois-jev-result");
+            if (box) box.innerHTML = window.winoJevRenderSummaryHtml(ev);
+        }, function (errObj) {
+            var box = document.getElementById("wino-whois-jev-result");
+            if (box && errObj) box.innerHTML = window.winoJevRenderSummaryHtml(errObj);
+        });
+    };
+
+    window.winoWhoisEstimate = function (btn) {
+        var dom = btn.getAttribute("data-domain");
+        if (!dom) return;
+        // The estimate click re-renders the whole box: availability stays
+        // fresh (free RDAP re-check) and the BIN line reflects the result.
+        window.winoDnraterEstimate(dom, btn,
+            function () { window.checkSingleWinoWhois(); },
+            function () { window.checkSingleWinoWhois(); });
+    };
+
+    window.addWinoDomainDirectToCrm = function (idx, btn) {
+        var item = (window.WINO_LAST_GENERATED_DOMAINS || [])[idx];
+        if (!item || !item.domain) return;
+        var tev = item.typesafe_eval || {};
+
+        // BATCH-WINO-DN: a valid DNRater estimate (manual click only) becomes
+        // the initial Buy Now price of the new portfolio row (SPEC A1).
+        var est = window.WINO_DNRATER.estimates[String(item.domain).toLowerCase()] || null;
+        var binLabel = est ? " (Buy Now pre-filled from the DNRater estimate " + window.winoDnraterFormatBin(est.bin) + ")" : "";
+
+        window.showDhToast("Adding " + item.domain + " to the CRM with TypeSafe Jev evaluation" + binLabel + "...");
+        _runAct("winoAdd:" + item.domain, function () {
+            return fetch("/api/wino/add_to_portfolio", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+                domain: item.domain,
+                reasoning: item.reasoning,
+                trend_topic: item.trendTopic,
+                evaluation_id: tev.evaluation_id,
+                typesafe_eval: tev,
+                buy_now_price: est ? est.bin : null
+            })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.success) {
+                    window.showDhToast(res.message || (item.domain + " added to the CRM successfully."));
+                    window.loadPortfolioFromDb();
+                } else {
+                    if (btn) btn.disabled = false;
+                    window.showDhToast((res && res.error) || "Unable to add the domain.", true);
+                }
+            })
+            .catch(function (err) {
+                window.showDhToast("Network error: " + err, true);
+            });
+        }, { btn: btn, label: "Add Domain to CRM", domain: item.domain });
+    };
+
+    // === BATCH-WINO-DN: Hunter card estimate handler (Tool 1) ===
+    function winoRenderHunterDnrCard(idx, dom) {
+        var box = document.getElementById("wino-dnr-" + idx);
+        if (!box) return;
+        var est = window.WINO_DNRATER.estimates[dom];
+        // BATCH-2: manual BIN row (0 coins, any TLD) - always available so a
+        // candidate without a DNRater estimate can still carry a BIN that
+        // pre-fills buy_now_price on Add to CRM.
+        var manualVal = (est && est.source === "manual") ? escapeWinoHtml(String(est.bin)) : "";
+        var manualRow =
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; margin:8px 0 0 0;">' +
+            '<span class="dh-dnr-meta" style="font-weight:700;">Manual BIN</span>' +
+            '<input type="number" min="1" step="0.01" id="wino-dnr-manual-' + idx + '" class="dh-input" style="width:140px;" placeholder="Manual estimate ($)" value="' + manualVal + '">' +
+            '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" data-domain="' + escapeWinoHtml(dom) + '" data-idx="' + idx + '" title="Save a manual BIN estimate (0 coins, any TLD)" onclick="winoDnraterManual(this)">Save Manual</button>' +
+            '<span class="dh-dnr-used" title="This BIN is used as the Buy Now price when you click Add to CRM">used by Add to CRM</span>' +
+            "</div>";
+        if (!est) {
+            box.style.display = "block";
+            box.innerHTML = manualRow;
+            return;
+        }
+        var usageBits = [];
+        if (est.usage && est.usage.daily_used != null && est.usage.daily_limit != null) {
+            usageBits.push("daily " + est.usage.daily_used + "/" + est.usage.daily_limit);
+        }
+        if (est.usage && est.usage.coins_remaining != null) {
+            usageBits.push(est.usage.coins_remaining + " coins left");
+        }
+        box.style.display = "block";
+        box.innerHTML =
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; margin:8px 0 0 0;">' +
+            '<span class="dh-dnr-price" title="DNRater recommended resale BIN - estimated ' + escapeWinoHtml(String(est.at || "")) + '">' + window.winoDnraterFormatBin(est.bin) + "</span>" +
+            '<span class="dh-dnr-meta">Recommended BIN' + (usageBits.length ? " (" + escapeWinoHtml(usageBits.join(" | ")) + ")" : "") + "</span>" +
+            '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" data-domain="' + escapeWinoHtml(dom) + '" data-idx="' + idx + '" title="Re-estimate (30 coins)" onclick="winoHunterEstimate(this)">Re-estimate</button>' +
+            "</div>" +
+            manualRow;
+    }
+
+    window.winoHunterEstimate = function (btn) {
+        var dom = btn.getAttribute("data-domain");
+        var idx = btn.getAttribute("data-idx");
+        if (!dom) return;
+        window.winoDnraterEstimate(dom, btn,
+            function () { winoRenderHunterDnrCard(idx, dom); },
+            function () { winoRenderHunterDnrCard(idx, dom); });
+    };
+
+    // === BATCH-2: manual BIN estimate on any Wino candidate (0 coins) ===
+    window.winoDnraterManual = function (btn) {
+        var dom = btn.getAttribute("data-domain");
+        var idx = btn.getAttribute("data-idx");
+        if (!dom) return;
+        var inp = document.getElementById("wino-dnr-manual-" + idx);
+        var val = inp ? parseFloat(inp.value) : NaN;
+        if (!isFinite(val) || val <= 0 || val > 10000000) {
+            window.showDhToast("Manual BIN must be between $1 and $10,000,000.", true);
+            return;
+        }
+        btn.disabled = true;
+        fetch("/api/wino/bin-estimate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ domain: dom, manual_bin: val })
+        })
+            .then(function (r) {
+                return r.json()
+                    .then(function (j) { return { status: r.status, j: j }; })
+                    .catch(function () {
+                        return { status: r.status, j: { success: false, error: "HTTP " + r.status } };
+                    });
+            })
+            .then(function (res) {
+                var j = res.j || {};
+                if (res.status === 200 && j.success) {
+                    window.WINO_DNRATER.estimates[String(dom).toLowerCase()] = {
+                        bin: j.dnrater_bin_usd,
+                        at: j.dnrater_estimated_at || "",
+                        source: "manual",
+                        usage: null
+                    };
+                    winoRenderHunterDnrCard(idx, dom);
+                    window.showDhToast("Manual BIN " + window.winoDnraterFormatBin(j.dnrater_bin_usd) + " saved for " + dom + ".", false);
+                } else {
+                    var msg = j.error || "Manual BIN save failed";
+                    if (j.error_code) msg = "[" + j.error_code + "] " + msg;
+                    window.showDhToast(msg, true);
+                }
+                btn.disabled = false;
+            })
+            .catch(function () {
+                btn.disabled = false;
+                window.showDhToast("Network error while saving the manual BIN.", true);
+            });
+    };
+
+    /* ================= FREE DOMAIN COMBINER (100x) ================= */
+
+    function combinerWordsList(textarea) {
+        if (!textarea) return [];
+        var out = [];
+        String(textarea.value || "").split(/\r?\n/).forEach(function (line) {
+            var w = line.trim().toLowerCase();
+            if (w) out.push(w);
+        });
+        return out.slice(0, 10);
+    }
+
+    window.initCombinerPresets = function () {
+        fetch("/api/wino/combiner-presets", { headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data || !data.success || !data.categories) return;
+                window.COMBINER_STATE.presets = data;
+                var opts = data.categories.map(function (c) {
+                    return "<option value=\"" + escapeWinoHtml(c.id) + "\">" + escapeWinoHtml(c.label) + "</option>";
+                }).join("");
+                var lSel = document.getElementById("comb-left-cat");
+                var rSel = document.getElementById("comb-right-cat");
+                if (lSel) { lSel.innerHTML = opts; lSel.value = "ai_data"; }
+                if (rSel) { rSel.innerHTML = opts; rSel.value = "tech_cloud"; }
+                window.updateCombinerCounter();
+            })
+            .catch(function () {});
+    };
+
+    window.updateCombinerCounter = function () {
+        var pairs = [["comb-left-words", "comb-left-count"], ["comb-right-words", "comb-right-count"]];
+        pairs.forEach(function (p) {
+            var el = document.getElementById(p[0]);
+            var cEl = document.getElementById(p[1]);
+            var n = el ? combinerWordsList(el).length + (el ? Math.max(0, String(el.value || "").split(/\r?\n/).filter(function (l) { return l.trim(); }).length - 10) : 0) : 0;
+            if (cEl) {
+                cEl.textContent = "Lines: " + Math.min(n, 10) + "/10" + (n > 10 ? " (only the first 10 are used)" : "");
+                cEl.style.color = n > 10 ? "#b45309" : "var(--dh-text-muted)";
+            }
+        });
+        var lws = combinerWordsList(document.getElementById("comb-left-words"));
+        var rws = combinerWordsList(document.getElementById("comb-right-words"));
+        var total = 0;
+        for (var i = 0; i < lws.length && total < 100; i++) {
+            for (var j = 0; j < rws.length && total < 100; j++) {
+                if (lws[i] !== rws[j]) total++;
+            }
+        }
+        var tld = (window.COMBINER_STATE && window.COMBINER_STATE.tld) || ".si";
+        var txt = document.getElementById("comb-ready-text");
+        if (txt) {
+            txt.innerHTML = "Ready to check <strong>" + total + "</strong> domain combinations (<strong>" + escapeWinoHtml(tld) + "</strong>)";
+        }
+    };
+
+    window.clearCombinerWords = function (side) {
+        var area = document.getElementById(side === "right" ? "comb-right-words" : "comb-left-words");
+        if (area) {
+            area.value = "";
+            window.updateCombinerCounter();
+            area.focus();
+        }
+    };
+
+    window.selectCombinerTld = function (tld, btn) {
+        var custom = document.getElementById("comb-custom-tld");
+        if (custom) custom.value = "";
+        var pills = document.querySelectorAll(".comb-tld-pill");
+        for (var i = 0; i < pills.length; i++) {
+            pills[i].setAttribute("style", COMB_PILL_INACTIVE);
+        }
+        if (btn) btn.setAttribute("style", COMB_PILL_ACTIVE);
+        window.COMBINER_STATE.tld = tld;
+        window.COMBINER_STATE.lastPillTld = tld;
+        window.updateCombinerCounter();
+    };
+
+    window.onCustomCombinerTld = function (val) {
+        var v = String(val || "").trim().toLowerCase();
+        if (!v) {
+            var pills = document.querySelectorAll(".comb-tld-pill");
+            for (var i = 0; i < pills.length; i++) {
+                if (pills[i].getAttribute("data-comb-tld") === window.COMBINER_STATE.lastPillTld) {
+                    window.selectCombinerTld(pills[i].getAttribute("data-comb-tld"), pills[i]);
+                    return;
+                }
+            }
+            return;
+        }
+        var cleaned = v.replace(/^\./, "");
+        if (!/^[a-z0-9]{1,10}$/.test(cleaned)) return;
+        cleaned = "." + cleaned;
+        var pills2 = document.querySelectorAll(".comb-tld-pill");
+        for (var j = 0; j < pills2.length; j++) pills2[j].setAttribute("style", COMB_PILL_INACTIVE);
+        window.COMBINER_STATE.tld = cleaned;
+        window.updateCombinerCounter();
+    };
+
+    window.generateCombinerWords = function (side, useAi) {
+        var isRight = side === "right";
+        var catSel = document.getElementById(isRight ? "comb-right-cat" : "comb-left-cat");
+        var area = document.getElementById(isRight ? "comb-right-words" : "comb-left-words");
+        if (!catSel || !area) return;
+        _runAct("combWords:" + side + (useAi ? ":ai" : ""), function () {
+            return fetch("/api/wino/combiner-words", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ side: side, category: catSel.value, count: 10, use_ai: !!useAi })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (!res || !res.success) {
+                    window.showDhToast((res && res.error) || "Unable to generate words.", true);
+                    return;
+                }
+                area.value = (res.words || []).join("\n");
+                window.updateCombinerCounter();
+            })
+            .catch(function (err) {
+                window.showDhToast("Network error: " + err, true);
+            });
+        }, { label: useAi ? "AI Combiner Words" : "Generate Combiner Words" });
+    };
+
+    window.runDomainCombinerCheck = function () {
+        var btn = document.getElementById("comb-submit-btn");
+        var lws = combinerWordsList(document.getElementById("comb-left-words"));
+        var rws = combinerWordsList(document.getElementById("comb-right-words"));
+        if (!lws.length || !rws.length) {
+            window.showDhToast("Enter at least one word on each side (max 10 per side).", true);
+            return;
+        }
+        if (btn) {
+            btn.innerHTML = "<span>Checking NS + RDAP / WHOIS 43 in parallel...</span>";
+        }
+        // Live stopwatch (updated 10x/s during the check)
+        var chronoEl = document.getElementById("comb-live-chrono");
+        var t0 = Date.now();
+        var chronoTimer = null;
+        if (chronoEl) {
+            chronoEl.style.display = "";
+            chronoEl.textContent = "Elapsed: 0.0s";
+        }
+        if (window.__combChronoTimer) window.clearInterval(window.__combChronoTimer);
+        chronoTimer = window.setInterval(function () {
+            if (chronoEl) chronoEl.textContent = "Elapsed: " + ((Date.now() - t0) / 1000).toFixed(1) + "s";
+        }, 100);
+        window.__combChronoTimer = chronoTimer;
+        function stopChrono() {
+            if (window.__combChronoTimer) { window.clearInterval(window.__combChronoTimer); window.__combChronoTimer = null; }
+        }
+        var evalBox = document.getElementById("comb-eval-typesafe");
+        _runAct("combinerCheck", function () {
+            return fetch("/api/wino/combine-check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+                left_words: lws,
+                right_words: rws,
+                tld: (window.COMBINER_STATE && window.COMBINER_STATE.tld) || ".si",
+                evaluate_typesafe: evalBox ? evalBox.checked : false
+            })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                stopChrono();
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = '<svg width="15" height="15"><use href="#icon-sparkle"></use></svg><span>COMBINE &amp; CHECK AVAILABILITY</span>';
+                }
+                if (!res || !res.success) {
+                    if (chronoEl) chronoEl.style.display = "none";
+                    window.showDhToast((res && res.error) || "Domain Combiner check failed.", true);
+                    return;
+                }
+                if (chronoEl) chronoEl.textContent = "Elapsed: " + ((Number(res.duration_ms) || 0) / 1000).toFixed(1) + "s";
+                window.COMBINER_STATE.results = res;
+                var wrap = document.getElementById("comb-results-container");
+                if (wrap) wrap.style.display = "block";
+                window.renderCombinerResultsTable();
+                window.showDhToast(res.available_count + " available out of " + res.total_checked + " combinations (" + res.duration_ms + " ms).");
+            })
+            .catch(function (err) {
+                stopChrono();
+                if (btn) {
+                    btn.innerHTML = '<svg width="15" height="15"><use href="#icon-sparkle"></use></svg><span>COMBINE &amp; CHECK AVAILABILITY</span>';
+                }
+                if (chronoEl) chronoEl.style.display = "none";
+                window.showDhToast("Network error: " + err, true);
+            });
+        }, { btn: btn, label: "100x Domain Combiner Check" });
+    };
+
+    window.renderCombinerResultsTable = function () {
+        var res = window.COMBINER_STATE.results;
+        var tbody = document.getElementById("comb-results-tbody");
+        if (!res || !tbody) return;
+        var setBadge = function (id, label, value) {
+            var el = document.getElementById(id);
+            if (el) el.textContent = label + ": " + (value == null ? 0 : value);
+        };
+        setBadge("comb-badge-total", "Total Checked", res.total_checked);
+        setBadge("comb-badge-avail", "Available", res.available_count);
+        setBadge("comb-badge-taken", "Taken", res.taken_count);
+        setBadge("comb-badge-unknown", "Unknown", res.unknown_count);
+        setBadge("comb-badge-portfolio", "In Portfolio", res.in_portfolio_count);
+        setBadge("comb-badge-duration", "Duration (ms)", res.duration_ms);
+
+        var onlyAvail = document.getElementById("comb-only-avail");
+        var filterSel = document.getElementById("comb-status-filter");
+        var fval = filterSel ? filterSel.value : "all";
+        var rows = (res.results || []).filter(function (r) {
+            if (onlyAvail && onlyAvail.checked) return r.status === "available";
+            if (fval === "all") return true;
+            return r.status === fval;
+        });
+        // AVAILABLE first (then In Portfolio, Unknown, Taken) - stable sort.
+        var statusOrder = { available: 0, in_portfolio: 1, unknown: 2, taken: 3 };
+        rows = rows.slice().sort(function (a, b) {
+            var oa = (a.status in statusOrder) ? statusOrder[a.status] : 9;
+            var ob = (b.status in statusOrder) ? statusOrder[b.status] : 9;
+            if (oa !== ob) return oa - ob;
+            return String(a.domain).localeCompare(String(b.domain));
+        });
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="7" style="padding:16px 10px; color:var(--dh-text-muted);">No combinations match the current filter.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(function (r) {
+            var ev = r.typesafe_eval || {};
+            var status = String(r.status || "").toUpperCase();
+            var statusBadge;
+            if (status === "AVAILABLE") {
+                statusBadge = '<span class="dh-badge dh-badge-listed" style="font-size:10.5px; font-weight:800;">AVAILABLE</span>';
+            } else if (status === "UNKNOWN") {
+                statusBadge = '<span class="dh-badge dh-badge-amber" style="font-size:10.5px; font-weight:800;">UNKNOWN</span>';
+            } else if (status === "IN_PORTFOLIO") {
+                statusBadge = '<span class="dh-badge" style="font-size:10.5px; font-weight:800; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;">IN PORTFOLIO</span>';
+            } else {
+                statusBadge = '<span class="dh-badge dh-badge-cf" style="font-size:10.5px; font-weight:800;">TAKEN</span>';
+            }
+            var score = (ev.commercial_score !== null && ev.commercial_score !== undefined)
+                ? Number(ev.commercial_score).toFixed(2) + " / 4.0" : "-";
+            var brand = (ev.brandability_probability !== null && ev.brandability_probability !== undefined)
+                ? Math.round(Number(ev.brandability_probability) * 100) + " %" : "-";
+            var dec = String(ev.recommendation || "SKIP").toUpperCase();
+            var decCls = window.winoJevBadgeClass(dec);
+            var confTxt = (ev.confidence_pct != null)
+                ? " (" + Number(ev.confidence_pct).toFixed(0) + "%)"
+                : (ev.recommendation_confidence != null ? " (" + Math.round(Number(ev.recommendation_confidence) * 100) + "%)" : "");
+            var jevRowBtn = '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline" data-comb-jev-domain="' + escapeWinoHtml(r.domain) + '" title="Evaluate with TypeSafe Jev">' + (ev.is_heuristic ? "Eval Jev" : "Re-eval Jev") + "</button>";
+            var addBtn = (r.status === "available")
+                ? '<button type="button" class="dh-btn dh-btn-sm dh-btn-dark" data-comb-domain="' + escapeWinoHtml(r.domain) + '">+ Add to CRM</button>'
+                : '<span style="font-size:11px; color:var(--dh-text-muted);">-</span>';
+            // BATCH-WINO-DN: per-row BIN valuation (manual, 30 coins/lookup).
+            // Disabled with an explanatory tooltip when the TLD is outside the
+            // DNRater coverage (.si, .app, ...). Only the clicked row is ever
+            // estimated - the other 99 rows cost nothing.
+            var dnrSupported = winoDnraterTldSupported(r.domain);
+            var dnrEst = window.WINO_DNRATER.estimates[String(r.domain).toLowerCase()];
+            var dnrCell, dnrBtn;
+            if (!dnrSupported) {
+                var dnrTld = String(r.domain || "").toLowerCase().split(".").pop() || "";
+                dnrBtn = '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" disabled title="TLD .' + escapeWinoHtml(dnrTld) + '" is not supported by DNRater (supported: .ai, .com, .io, .net, .org, .xyz) - no coins would be spent.">Est. BIN</button>';
+                dnrCell = '<td style="padding:8px 10px; text-align:right; white-space:nowrap;"><span style="font-size:11px; color:var(--dh-text-muted);">n/a</span></td>';
+            } else if (dnrEst) {
+                dnrBtn = '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" data-comb-dnr-domain="' + escapeWinoHtml(r.domain) + '" title="Re-estimate (30 coins)">Re-est.</button>';
+                dnrCell = '<td style="padding:8px 10px; text-align:right; white-space:nowrap;"><span class="dh-dnr-price" title="DNRater recommended resale BIN - estimated ' + escapeWinoHtml(String(dnrEst.at || "")) + '">' + winoDnraterFormatBin(dnrEst.bin) + "</span></td>";
+            } else {
+                dnrBtn = '<button type="button" class="dh-btn dh-btn-sm dh-btn-outline dh-dnr-btn" data-comb-dnr-domain="' + escapeWinoHtml(r.domain) + '" title="DNRater valuation - 30 coins per lookup. Manual: nothing is estimated until you click.">Est. BIN</button>';
+                dnrCell = '<td style="padding:8px 10px; text-align:right; white-space:nowrap;"><span style="font-size:11px; color:var(--dh-text-muted);">-</span></td>';
+            }
+            return "<tr style=\"border-bottom:1px solid var(--dh-border);\">" +
+                '<td style="padding:8px 10px; font-weight:700; color:var(--dh-text-main);">' + escapeWinoHtml(r.domain) + "</td>" +
+                "<td style=\"padding:8px 10px;\">" + statusBadge + "</td>" +
+                '<td style="padding:8px 10px; color:#059669; font-weight:700; white-space:nowrap;">' + escapeWinoHtml(score) + "</td>" +
+                '<td style="padding:8px 10px; color:#2563eb; font-weight:700; white-space:nowrap;">' + escapeWinoHtml(brand) + "</td>" +
+                '<td style="padding:8px 10px;"><span class="dh-badge ' + decCls + '" style="font-size:10.5px; font-weight:800;">' + escapeWinoHtml(dec + confTxt) + "</span></td>" +
+                dnrCell +
+                '<td style="padding:8px 10px; text-align:right; white-space:nowrap;"><div style="display:inline-flex; gap:6px; align-items:center;">' + jevRowBtn + dnrBtn + addBtn + "</div></td>" +
+                "</tr>";
+        }).join("");
+        // Buttons + Add to CRM: event delegation via data-comb-domain (zero
+        // interpolation in onclick - the domain is re-read via getAttribute on click).
+        var addBtns = tbody.querySelectorAll("[data-comb-domain]");
+        for (var i = 0; i < addBtns.length; i++) {
+            (function (btn) {
+                btn.addEventListener("click", function () {
+                    var dom = btn.getAttribute("data-comb-domain");
+                    if (dom) window.addCombinerDomainToCrm(dom);
+                });
+            })(addBtns[i]);
+        }
+        // Per-row 1-click TypeSafe Jev evaluation
+        var jevBtns = tbody.querySelectorAll("[data-comb-jev-domain]");
+        for (var k = 0; k < jevBtns.length; k++) {
+            (function (btn) {
+                btn.addEventListener("click", function () {
+                    var dom = btn.getAttribute("data-comb-jev-domain");
+                    if (!dom) return;
+                    var rowObj = (res.results || []).find(function (x) { return String(x.domain).toLowerCase() === String(dom).toLowerCase(); }) || {};
+                    var curEv = rowObj.typesafe_eval || {};
+                    window.winoJevEvaluate(dom, {
+                        mode: "acquisition",
+                        source_tool: "domain_combiner",
+                        trend_topic: "Domain Combiner 100x",
+                        availability: rowObj.status || (rowObj.available ? "available" : "unknown"),
+                        local_heuristic_score: curEv.commercial_score,
+                        context: "Domain Combiner candidate (" + (rowObj.left || "") + " + " + (rowObj.right || "") + ")"
+                    }, btn, function (ev) {
+                        rowObj.typesafe_eval = ev;
+                        window.renderCombinerResultsTable();
+                    });
+                });
+            })(jevBtns[k]);
+        }
+        // BATCH-WINO-DN: per-row Est. BIN buttons (unsupported-TLD buttons are
+        // disabled and carry no data attribute, so they can never fire).
+        var dnrBtns = tbody.querySelectorAll("[data-comb-dnr-domain]");
+        for (var j = 0; j < dnrBtns.length; j++) {
+            (function (btn) {
+                btn.addEventListener("click", function () {
+                    var dom = btn.getAttribute("data-comb-dnr-domain");
+                    if (!dom) return;
+                    // Only this row is estimated (30 coins for this domain
+                    // only). The table re-renders so the price appears in the
+                    // BIN Est. cell and the button becomes "Re-est.".
+                    window.winoDnraterEstimate(dom, btn,
+                        function () { window.renderCombinerResultsTable(); },
+                        function () { window.renderCombinerResultsTable(); });
+                });
+            })(dnrBtns[j]);
+        }
+    };
+
+    window.exportCombinerAvailableCsv = function () {
+        var res = window.COMBINER_STATE.results;
+        if (!res) {
+            window.showDhToast("Run a check first.", true);
+            return;
+        }
+        var rows = (res.results || []).filter(function (r) { return r.status === "available"; });
+        if (!rows.length) {
+            window.showDhToast("No available domains to export.", true);
+            return;
+        }
+        var esc = function (v) {
+            v = String(v == null ? "" : v);
+            return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+        };
+        var lines = ["domain,status,score,brandability_pct,decision"];
+        rows.forEach(function (r) {
+            var ev = r.typesafe_eval || {};
+            lines.push([
+                esc(r.domain),
+                esc(r.status),
+                esc(ev.commercial_score != null ? Number(ev.commercial_score).toFixed(2) : ""),
+                esc(ev.brandability_probability != null ? Math.round(Number(ev.brandability_probability) * 100) : ""),
+                esc(String(ev.recommendation || "PASS"))
+            ].join(","));
+        });
+        var blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        var tld = (window.COMBINER_STATE && window.COMBINER_STATE.tld) || ".si";
+        a.download = "combiner_available_" + tld.replace(/^\./, "") + ".csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        window.showDhToast(rows.length + " available domains exported to CSV.");
+    };
+
+    window.addCombinerDomainToCrm = function (domainName) {
+        // BATCH-WINO-DN: a valid DNRater estimate (manual click only) becomes
+        // the initial Buy Now price of the new portfolio row (SPEC A1).
+        var lowerDom = String(domainName).toLowerCase();
+        var est = window.WINO_DNRATER.estimates[lowerDom] || null;
+        var jev = window.WINO_JEV.evals[lowerDom] || null;
+        if (!jev && window.COMBINER_STATE.results && Array.isArray(window.COMBINER_STATE.results.results)) {
+            var hit = window.COMBINER_STATE.results.results.find(function (x) { return String(x.domain).toLowerCase() === lowerDom; });
+            if (hit && hit.typesafe_eval && !hit.typesafe_eval.is_heuristic) jev = hit.typesafe_eval;
+        }
+        _runAct("combAdd:" + domainName, function () {
+            return fetch("/api/wino/add_to_portfolio", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+                domain: domainName,
+                reasoning: "Selected via the Free Domain Combiner (100x generator).",
+                trend_topic: "Domain Combiner 100x",
+                evaluation_id: jev ? jev.evaluation_id : null,
+                typesafe_eval: jev || undefined,
+                buy_now_price: est ? est.bin : null
+            })
+        })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (res && res.success) {
+                    window.showDhToast(res.message || (domainName + " added to the CRM successfully."));
+                    if (typeof window.loadPortfolioFromDb === "function") window.loadPortfolioFromDb();
+                } else {
+                    window.showDhToast((res && res.error) || "Unable to add the domain.", true);
+                }
+            })
+            .catch(function (err) {
+                window.showDhToast("Network error: " + err, true);
+            });
+        }, { label: "Add Combiner Domain", domain: domainName });
+    };
+
+    /* Lazy init: loadWinoStatus() and initCombinerPresets() no longer run
+       on every Dashboard load (no more TypeSafe/fetch boot storm).
+       window.ensureWinoInitialized() is idempotent and only runs on the
+       first opening of the Wino tab (or immediately if the view is
+       already active on opening). */
+    window._winoInitialized = false;
+    window.ensureWinoInitialized = function () {
+        if (window._winoInitialized) return;
+        window._winoInitialized = true;
+        window.loadWinoStatus();
+        window.initCombinerPresets();
+    };
+    document.addEventListener("DOMContentLoaded", function () {
+        var winoView = document.getElementById("view-wino");
+        if (winoView && winoView.classList.contains("active")) {
+            window.ensureWinoInitialized();
+            return;
+        }
+        // First click on any navigation element toward the Wino tab
+        // (data-dh-view="view-wino" in the sidebar; onclick switchCrmView('view-wino')
+        // in the footer and the dashboard CTAs).
+        var navSel = '[data-dh-view="view-wino"], [data-tab="wino"], [data-view="wino"], [onclick*="view-wino"], [onclick*="wino"]';
+        document.addEventListener("click", function onWinoNav(e) {
+            var t = e.target;
+            if (!t || !t.closest) return;
+            if (t.closest(navSel)) {
+                document.removeEventListener("click", onWinoNav);
+                window.ensureWinoInitialized();
+            }
+        }, true);
+    });
+})();
+</script>

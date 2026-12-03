@@ -1,0 +1,1655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<title>AI Domain Assistant : {{ app_name or 'DomainHub' }}</title>
+<link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/favicon.ico') }}">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='img/favicon-192.png') }}">
+<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+<style>
+  :root {
+    --navy-950: #070b14;
+    --navy-900: #0b1120;
+    --bg: #f4f7fb;
+    --panel: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #475569;
+    --emerald: #10b981;
+    --emerald-dark: #047857;
+    --emerald-soft: #ecfdf5;
+    --blue: #2563eb;
+    --amber: #d97706;
+    --rose: #e11d48;
+    --shadow: 0 1px 3px rgba(15,23,42,.06), 0 4px 12px rgba(15,23,42,.04);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; max-width: 100%; overflow-x: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* Sidebar */
+  #sidebar {
+    width: 290px;
+    min-width: 290px;
+    background: linear-gradient(180deg, var(--navy-900) 0%, var(--navy-950) 100%);
+    color: #f8fafc;
+    border-right: 1px solid rgba(255,255,255,.08);
+    display: flex;
+    flex-direction: column;
+  }
+  .sb-head {
+    padding: 18px 16px 14px;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  .sb-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    font-size: 15px;
+    margin-bottom: 14px;
+    color: #ffffff;
+  }
+  .sb-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, var(--emerald), var(--emerald-dark));
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #new-chat {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(16,185,129,.4);
+    background: rgba(16,185,129,.15);
+    color: #34d399;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background .15s;
+    margin-bottom: 12px;
+  }
+  #new-chat:hover { background: rgba(16,185,129,.25); }
+
+  .sb-select-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .sb-select-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .7px;
+    color: #94a3b8;
+  }
+  .sb-select {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    background-color: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 500;
+    outline: none;
+  }
+  .sb-select:focus {
+    border-color: var(--emerald);
+  }
+
+  .sb-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .7px;
+    color: #94a3b8;
+    padding: 12px 16px 6px;
+  }
+  #history-list { flex: 1; overflow-y: auto; padding: 0 10px 12px; }
+  .h-item {
+    padding: 9px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    color: #cbd5e1;
+    cursor: pointer;
+    line-height: 1.35;
+    margin-bottom: 3px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid transparent;
+  }
+  .h-item:hover { background: rgba(255,255,255,.06); color: #fff; }
+  .h-item.active { background: rgba(16,185,129,.18); color: #fff; border-color: rgba(16,185,129,.45); }
+  .h-main { flex: 1; min-width: 0; }
+  .h-main .h-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .h-item .h-ts { display: block; font-size: 10px; color: #94a3b8; margin-top: 2px; }
+  .h-del {
+    flex: 0 0 auto;
+    width: 20px; height: 20px;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,.15);
+    background: transparent;
+    color: #94a3b8;
+    font-size: 13px; line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .12s, background .12s;
+  }
+  .h-item:hover .h-del { opacity: 1; }
+  .h-del:hover { background: rgba(225,29,72,.3); color: #fecdd3; border-color: rgba(225,29,72,.5); }
+  .sb-foot {
+    padding: 14px 16px;
+    border-top: 1px solid rgba(255,255,255,.08);
+    font-size: 12.5px;
+  }
+  .sb-foot a {
+    color: #34d399;
+    text-decoration: none;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Main Workspace */
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-x: hidden; }
+  #chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 24px 8% 16px; }
+  .hero { text-align: center; margin: 3vh auto 20px; max-width: 680px; }
+  .hero h1 { font-size: 26px; font-weight: 800; letter-spacing: -.5px; margin-bottom: 6px; }
+  .hero h1 span { color: var(--emerald-dark); }
+  .hero p { color: var(--muted); font-size: 13.5px; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+    max-width: 920px;
+    margin: 0 auto;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    text-align: left;
+    font-size: 12.5px;
+    color: var(--text);
+    box-shadow: var(--shadow);
+    transition: border-color .15s, transform .1s;
+  }
+  .card:hover { border-color: var(--emerald); transform: translateY(-1px); }
+  .card:focus-visible { outline: 2px solid var(--emerald-dark); outline-offset: 2px; border-color: var(--emerald-dark); }
+  .card b { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 3px; font-size: 13px; color: var(--text); }
+  .card small { color: var(--muted); line-height: 1.35; display: block; font-size: 11.5px; }
+
+  .msg { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; width: 100%; min-width: 0; max-width: 100%; }
+  .msg.user { align-items: flex-end; }
+  .msg.assistant { align-items: flex-start; }
+  .bubble {
+    max-width: 82%;
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .msg.user .bubble {
+    max-width: 78%;
+    background: var(--navy-900);
+    color: #fff;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.assistant .bubble {
+    max-width: min(92%, 100%);
+    width: fit-content;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.55;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+    box-shadow: var(--shadow);
+  }
+  .bubble code {
+    background: #f1f5f9;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 12px;
+    font-family: Consolas, monospace;
+  }
+  .msg.user .bubble code {
+    background: rgba(255,255,255,.15);
+    border-color: rgba(255,255,255,.25);
+    color: #fff;
+  }
+  /* Tool trace bar (above the bubble, never over it) */
+  .tool-trace-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    max-width: 92%; margin-bottom: 2px;
+  }
+  .tool-pill {
+    font-size: 11px; padding: 3px 9px; border-radius: 999px;
+    border: 1px solid #cbd5e1; background: #f8fafc; color: #334155;
+    font-family: ui-monospace, Consolas, monospace;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .tool-pill .tp-ms { color: #94a3b8; font-size: 10px; }
+  .tool-pill.read { border-color: #a7f3d0; background: var(--emerald-soft); color: #065f46; }
+  .tool-pill.write { border-color: #c7d2fe; background: #eef2ff; color: #3730a3; }
+  .tool-pill.pending { border-color: #fcd34d; background: #fef3c7; color: #92400e; font-weight: 700; }
+  .tool-pill.error { border-color: #fecdd3; background: #ffe4e6; color: #9f1239; font-weight: 700; }
+  .tool-pill.total { border-color: transparent; background: transparent; color: var(--muted); font-weight: 600; }
+
+  /* Markdown rendering (lists, headings, code, tables, quotes, KPIs, links) */
+  .msg.assistant .bubble ul.md-list, .msg.assistant .bubble ol.md-list { margin: 6px 0 8px 18px; padding: 0; }
+  .msg.assistant .bubble ul.md-list li, .msg.assistant .bubble ol.md-list li { margin: 2px 0; }
+  .msg.assistant .bubble .md-h { font-weight: 700; margin: 8px 0 4px; color: #0f172a; font-size: 13.5px; }
+  .msg.assistant .bubble .md-code-wrap {
+    margin: 8px 0; border-radius: 8px; overflow: hidden;
+    border: 1px solid #1e293b; background: #0f172a; max-width: 100%;
+  }
+  .msg.assistant .bubble .md-code-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 10px; background: #1e293b; color: #cbd5e1;
+    font-size: 11px; font-family: ui-monospace, Consolas, monospace;
+  }
+  .msg.assistant .bubble .md-code-lang {
+    font-weight: 700; letter-spacing: .4px; color: #cbd5e1; text-transform: uppercase;
+  }
+  .msg.assistant .bubble .md-code-wrap pre.md-code {
+    margin: 0; border-radius: 0; padding: 10px 12px; overflow-x: auto;
+  }
+  .msg.assistant .bubble .md-code {
+    background: #0f172a; color: #e2e8f0; padding: 10px 12px; border-radius: 8px;
+    overflow-x: auto; font-size: 12px; white-space: pre; margin: 6px 0;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .copy-btn {
+    background: rgba(255,255,255,.12); color: #f8fafc;
+    border: 1px solid rgba(255,255,255,.24); border-radius: 6px;
+    padding: 2px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,.2); }
+  .copy-btn.copied { background: #059669; border-color: #10b981; color: #ffffff; }
+  .msg-foot {
+    display: flex; justify-content: flex-end; margin-top: 8px; padding-top: 6px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .msg-copy-btn {
+    background: #f8fafc; color: #334155; border: 1px solid #cbd5e1;
+    border-radius: 6px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .msg-copy-btn:hover { background: #e2e8f0; color: #0f172a; }
+  .msg-copy-btn.copied { background: #ecfdf5; border-color: #10b981; color: #065f46; }
+  .truncated-badge {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+    padding: 5px 10px; border-radius: 8px; border: 1px solid #f59e0b;
+    background: #fffbeb; color: #92400e; font-size: 11.5px; font-weight: 700;
+  }
+  .table-wrap {
+    width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    margin: 8px 0; border: 1px solid var(--border); border-radius: 8px;
+  }
+  .table-wrap table.md-table { margin: 0; min-width: 100%; }
+  .msg.assistant .bubble table.md-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+  .msg.assistant .bubble table.md-table th, .msg.assistant .bubble table.md-table td {
+    border: 1px solid var(--border); padding: 5px 8px; text-align: left;
+  }
+  .msg.assistant .bubble table.md-table th { background: #f8fafc; font-weight: 700; }
+  .msg.assistant .bubble .md-quote {
+    margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--emerald-dark);
+    background: #f8fafc; color: #1e293b; border-radius: 0 8px 8px 0; font-size: 13px;
+  }
+  .msg.assistant .bubble .md-quote.md-quote-warn {
+    border-left-color: #d97706; background: #fffbeb; color: #78350f;
+  }
+  .md-kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px; margin: 8px 0;
+  }
+  .md-kpi-card {
+    background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  }
+  .md-kpi-k {
+    font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: .3px;
+  }
+  .md-kpi-v {
+    font-size: 13.5px; font-weight: 800; color: #0f172a; margin-top: 2px; word-break: break-word;
+  }
+  .md-link {
+    color: #1d4ed8; text-decoration: underline; text-underline-offset: 2px; word-break: break-word;
+  }
+  .md-link:hover { color: #1e40af; }
+  .tool-trace-details { max-width: 92%; margin-bottom: 2px; }
+  .tool-trace-summary {
+    list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; font-weight: 600; color: #334155; background: #f8fafc;
+    border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px 10px; user-select: none;
+  }
+  .tool-trace-summary::-webkit-details-marker { display: none; }
+  .tool-trace-details[open] .tool-trace-bar { margin-top: 6px; }
+  .msg.assistant .bubble p.md-p { margin: 4px 0; }
+  .msg.assistant .bubble strong { font-weight: 700; }
+  .typing { display: inline-flex; align-items: center; gap: 10px; padding: 12px 16px; }
+  .typing-dots { display: inline-flex; gap: 5px; }
+  .typing-label { font-size: 12px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; }
+  .typing i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .4; animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; }
+  .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  .status-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    margin: 10px 8% 0; padding: 9px 14px; border-radius: 10px;
+    border: 1px solid #fecaca; background: #fef2f2; color: #991b1b;
+    font-size: 12.5px; font-weight: 600;
+  }
+  .status-banner.show { display: flex; }
+  .status-dismiss {
+    background: transparent; border: none; color: #991b1b;
+    font-size: 16px; line-height: 1; cursor: pointer; padding: 2px 6px;
+  }
+  .mode-row { display: flex; justify-content: center; margin-bottom: 10px; }
+  .mode-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 700; border: 1px solid;
+  }
+  .mode-badge.mode-strict { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+  .mode-badge.mode-auto { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+  .card-tag {
+    display: inline-block; margin-left: 0; flex-shrink: 0; white-space: nowrap; padding: 1px 6px; border-radius: 999px;
+    font-size: 10px; font-weight: 700; background: #f1f5f9; color: #475569;
+    border: 1px solid #cbd5e1; vertical-align: middle;
+  }
+  #send[aria-busy="true"], .ac-btn[aria-busy="true"] { opacity: .65; cursor: progress; }
+
+  /* Composer */
+  #composer-wrap { padding: 10px 8% 18px; }
+  #composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 10px 10px 16px;
+    box-shadow: var(--shadow);
+  }
+  #composer:focus-within { border-color: var(--emerald); }
+  #input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    resize: none;
+    font-size: 14px;
+    font-family: inherit;
+    line-height: 1.5;
+    min-height: 24px;
+    max-height: 130px;
+    overflow-y: hidden;
+    background: transparent;
+    color: var(--text);
+  }
+  #send {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    border: none;
+    background: linear-gradient(135deg, var(--emerald), var(--emerald-dark));
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #send:disabled { opacity: .5; cursor: default; }
+  .hint { text-align: center; font-size: 11px; color: var(--muted); margin-top: 8px; }
+
+  /* Confirmation Action Cards (multi-action cards per turn) */
+  .action-group { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 92%; margin-top: 4px; }
+  .action-group-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px;
+    padding: 8px 12px; font-size: 12px; color: #92400e; font-weight: 700;
+  }
+  .action-group-bar .agb-spacer { flex: 1; }
+  .action-group-bar .ac-btn { flex: 0 0 auto; padding: 6px 12px; }
+  .action-card {
+    border-radius: 12px;
+    border: 1.5px solid #f59e0b;
+    background: #fffbeb;
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .action-card.executed { border-color: #10b981; background: #ecfdf5; }
+  .action-card.cancelled { border-color: #94a3b8; background: #f8fafc; }
+  .action-card.failed { border-color: #ef4444; background: #fef2f2; }
+  .ac-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 800; font-size: 13px; margin-bottom: 8px; color: #92400e; }
+  .action-card.executed .ac-head { color: #047857; }
+  .action-card.cancelled .ac-head { color: #475569; }
+  .action-card.failed .ac-head { color: #b91c1c; }
+  .action-badge {
+    font-size: 10px; font-weight: 800; letter-spacing: .5px;
+    padding: 3px 8px; border-radius: 999px; border: 1px solid; white-space: nowrap;
+  }
+  .action-badge.awaiting { color: #92400e; background: #fef3c7; border-color: #fcd34d; }
+  .action-badge.executed { color: #047857; background: #d1fae5; border-color: #a7f3d0; }
+  .action-badge.cancelled { color: #475569; background: #f1f5f9; border-color: #cbd5e1; }
+  .action-badge.failed { color: #b91c1c; background: #fee2e2; border-color: #fecaca; }
+  .ac-targets { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .ac-target {
+    font-size: 11px; font-weight: 600; color: #334155;
+    background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 999px; padding: 2px 9px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .action-params-grid { display: grid; grid-template-columns: 150px 1fr; gap: 3px 12px; font-size: 12px; margin-bottom: 10px; }
+  .apg-k { color: var(--muted); font-weight: 600; }
+  .apg-v { color: var(--text); word-break: break-word; }
+  .action-nested-box {
+    margin-bottom: 10px; padding: 8px 10px; border-radius: 8px;
+    background: rgba(255,255,255,.7); border: 1px solid var(--border); font-size: 12px;
+  }
+  .anb-title { font-weight: 700; color: var(--text); margin-bottom: 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .4px; }
+  .anb-item { padding: 6px 0; border-top: 1px solid var(--border); }
+  .anb-item:first-of-type { border-top: none; padding-top: 2px; }
+  .anb-meta { color: var(--text); line-height: 1.45; word-break: break-word; }
+  .anb-body { margin-top: 4px; color: var(--muted); white-space: pre-wrap; word-break: break-word; font-size: 11.5px; }
+  .ac-btns { display: flex; gap: 8px; }
+  .ac-btn { flex: 1; padding: 8px 12px; border-radius: 8px; border: none; font-weight: 700; font-size: 12.5px; cursor: pointer; }
+  .ac-approve { background: #047857; color: #fff; }
+  .ac-approve:hover { background: var(--emerald-dark); }
+  .ac-reject { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+  .ac-reject:hover { background: #fef2f2; }
+  .ac-btn:disabled { opacity: .5; cursor: default; }
+  .action-result-box {
+    font-size: 12px; margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+    background: rgba(255,255,255,.65); border: 1px solid var(--border);
+    white-space: pre-wrap; word-break: break-word; display: none;
+  }
+  .action-card.failed .action-result-box { background: #fff; }
+  .action-card.cancelled .action-result-box { color: var(--muted); }
+
+  /* Mobile (<= 900px): the sidebar becomes a button-opened drawer */
+  #mobile-topbar { display: none; }
+  #sb-backdrop { display: none; position: fixed; inset: 0; z-index: 55; background: rgba(2,6,23,.45); }
+  #sb-backdrop.show { display: block; }
+  @media (max-width: 900px) {
+    #mobile-topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    #sb-toggle {
+      width: 36px; height: 36px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      cursor: pointer;
+      font-size: 16px;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+    #mobile-title { font-weight: 700; font-size: 13.5px; }
+    #sidebar {
+      position: fixed;
+      top: 0; left: 0; bottom: 0;
+      z-index: 60;
+      transform: translateX(-105%);
+      transition: transform .18s ease;
+      box-shadow: 0 0 40px rgba(2,6,23,.35);
+    }
+    #sidebar.sb-open { transform: translateX(0); }
+    .h-del { opacity: .55; }
+    #chat-scroll, #composer-wrap { padding-left: 4%; padding-right: 4%; }
+    .status-banner { margin-left: 4%; margin-right: 4%; }
+    .msg.assistant .bubble, .action-group, .tool-trace-bar, .tool-trace-details { max-width: 100%; }
+    .msg.user .bubble { max-width: 92%; }
+    .action-params-grid { grid-template-columns: 1fr; }
+    .md-kpi-grid { grid-template-columns: 1fr; }
+    #input { font-size: 16px; line-height: 1.4; min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<aside id="sidebar">
+  <div class="sb-head">
+    <div class="sb-brand">
+      <div class="sb-logo">
+        <svg width="18" height="18" viewBox="0 0 32 32">
+          <path d="M16 2L28 9v14l-12 7L4 23V9l12-7z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2.2"/>
+          <path d="M11 10h6a5 5 0 0 1 0 10h-6V10zm3 3v4h3a2 2 0 1 0 0-4h-3z" fill="currentColor"/>
+        </svg>
+      </div>
+      <span>CRM Domain Assistant</span>
+    </div>
+
+    <button id="new-chat" onclick="newConversation()">+ New Conversation</button>
+
+    <!-- MULTI-LLM SELECTORS (.ENV) -->
+    <div class="sb-select-group">
+      <label class="sb-select-label" for="assistant-provider-select">AI Provider</label>
+      <select id="assistant-provider-select" class="sb-select" onchange="onAssistantProviderChange()">
+        <option value="gemini">Google Gemini</option>
+        <option value="openai">OpenAI (GPT)</option>
+        <option value="claude">Anthropic Claude</option>
+        <option value="deepseek">DeepSeek AI</option>
+        <option value="custom">Custom AI (OpenAI-compatible)</option>
+      </select>
+    </div>
+
+    <div class="sb-select-group">
+      <label class="sb-select-label" for="assistant-model-select">AI Model (*_MODEL in .env)</label>
+      <select id="assistant-model-select" class="sb-select" onchange="onAssistantModelChange()">
+        <option value="">Loading from .env...</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="sb-label">Recent Conversations</div>
+  <div id="history-list"><div class="h-item" style="color:#64748b">No conversations...</div></div>
+  <div class="sb-foot">
+    <a href="/">Back to the CRM Dashboard</a>
+  </div>
+</aside>
+
+<div id="sb-backdrop" onclick="closeSidebar()"></div>
+
+<main id="main">
+  <div id="mobile-topbar">
+    <button id="sb-toggle" onclick="toggleSidebar()" aria-label="Open conversations">&#9776;</button>
+    <span id="mobile-title">AI Domain Assistant</span>
+  </div>
+  <div id="assistant-status-banner" class="status-banner" role="alert" aria-live="polite"></div>
+  <div id="chat-scroll">
+    <div id="empty-state">
+      <div class="hero">
+        <div class="mode-row"><span id="assistant-mode-badge" class="mode-badge mode-strict">Strict Confirmation Mode</span></div>
+        <h1>AI Operations Agent for <span>portfolio.db</span></h1>
+        <p id="assistant-mode-hero-desc">Query your {{ db_table_count }} SQLite tables, evaluate with TypeSafe Jev System One, manage DNS, send and read emails, hunt trending domains. Strict Confirmation Mode: read-only checks run automatically; every write action requires your explicit approval and is logged in assistant_actions.</p>
+      </div>
+      <div class="cards" id="quick-cards">
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Portfolio Global State</b><small>Status, catch-all, landers, Cloudflare, prices and the {{ db_table_count }} tables</small><input type="hidden" value="Give me a complete state of the portfolio from portfolio.db"></div>
+        <div class="card" role="button" tabindex="0" data-prefill="1" onclick="ask(this)"><b>TypeSafe Jev Evaluation<span class="card-tag">Draft</span></b><small>System One RENEW, REVIEW or DROP decision</small><input type="hidden" value="Evaluate the renewal decision for the domain with TypeSafe Jev "></div>
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Search in portfolio.db</b><small>Filter by TLD, price, registrar or status in domains</small><input type="hidden" value="Search for domains whose Buy Now price exceeds 1000 USD in portfolio.db"></div>
+        <div class="card" role="button" tabindex="0" data-prefill="1" onclick="ask(this)"><b>Update a Price<span class="card-tag">Draft</span></b><small>Change Buy Now, Floor or Min Offer in portfolio.db</small><input type="hidden" value="Propose updating the Buy Now price to 1995 USD and the Floor to 800 USD for the domain "></div>
+        <div class="card" role="button" tabindex="0" data-prefill="1" onclick="ask(this)"><b>Omni-List on 6 Marketplaces<span class="card-tag">Draft</span></b><small>Afternic, SellerHub, Atom, Sedo, Dynadot and Unstoppable</small><input type="hidden" value="Align the domain across all 6 marketplaces (Afternic, SellerHub, Atom, Sedo, Dynadot, Unstoppable)"></div>
+        <div class="card" role="button" tabindex="0" data-prefill="1" onclick="ask(this)"><b>Change the HTTPS Sales Page<span class="card-tag">Draft</span></b><small>Enable Spaceship SSL, Atom, Afternic or Sedo</small><input type="hidden" value="Apply the Spaceship SellerHub Sales Page to the domain "></div>
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Check the Catch-All Inbox</b><small>Latest emails and offers received on your domains</small><input type="hidden" value="What are the latest emails and offers received in the PurelyMail Catch-All inbox? Read the full body of the newest one and draft a reply"></div>
+        <div class="card" role="button" tabindex="0" data-prefill="1" onclick="ask(this)"><b>Send Outbound Emails<span class="card-tag">Draft</span></b><small>1 to 10 emails in one batch, From: alias@your domain</small><input type="hidden" value="Send this outbound email from my domain to the contact: (domain, to, subject, body below)"></div>
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Wino News Domain Hunter</b><small>News trends + candidate domains scored, last 24 h</small><input type="hidden" value="Run the Wino Domain News AI Trend Hunter on the last 24 hours of news and give me the top candidate domains with scores"></div>
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Archive &amp; Restore</b><small>Deleted &amp; Dropped: list archived domains and restore</small><input type="hidden" value="List the archived domains in the Deleted and Dropped archive with their recovery status"></div>
+        <div class="card" role="button" tabindex="0" onclick="ask(this)"><b>Renewal Arbitration</b><small>Compare registrar rates by TLD extension</small><input type="hidden" value="Compare the official renewal rates between registrars for my extensions"></div>
+      </div>
+    </div>
+    <div id="messages"></div>
+  </div>
+
+  <div id="composer-wrap">
+    <div id="composer">
+      <textarea id="input" rows="1" placeholder="Ask about domains, Jev, DNS, or pricing..."></textarea>
+      <button id="send" onclick="send()" aria-label="Send">Go</button>
+    </div>
+    <div class="hint">100% connected to portfolio.db ({{ db_table_count }} tables). <span id="assistant-mode-hint">Strict Confirmation Mode: read-only checks run automatically; every write action requires your explicit approval and is logged in assistant_actions.</span></div>
+  </div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const CSRF_TOKEN = ((document.querySelector('meta[name="csrf-token"]') || {}).content || '');
+const input = $('#input'), sendBtn = $('#send'), chatScroll = $('#chat-scroll');
+let busy = false;
+let activeConversationId = null;
+let assistantAiCache = null;
+let typingTimer = null;
+let typingStartedAt = 0;
+
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 130) + 'px';
+  input.style.overflowY = input.scrollHeight > 130 ? 'auto' : 'hidden';
+});
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+
+function escapeHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function showStatusBanner(msg) {
+  const el = $('#assistant-status-banner');
+  if (!el) return;
+  el.innerHTML = '<span>' + escapeHtml(msg || 'Unexpected error') + '</span>' +
+    '<button type="button" class="status-dismiss" data-dismiss-banner="1" aria-label="Dismiss">&times;</button>';
+  el.classList.add('show');
+}
+
+function clearStatusBanner() {
+  const el = $('#assistant-status-banner');
+  if (!el) return;
+  el.classList.remove('show');
+  el.innerHTML = '';
+}
+
+function updateModeIndicator(autoExec) {
+  const isAuto = Boolean(autoExec);
+  const badge = $('#assistant-mode-badge');
+  const heroDesc = $('#assistant-mode-hero-desc');
+  const hint = $('#assistant-mode-hint');
+  if (badge) {
+    badge.className = 'mode-badge ' + (isAuto ? 'mode-auto' : 'mode-strict');
+    badge.textContent = isAuto ? 'Autonomous Mode (High-Risk Guarded)' : 'Strict Confirmation Mode';
+  }
+  const modeCopy = isAuto
+    ? 'Autonomous Mode: read and standard actions run directly; high-risk operations still require explicit card confirmation and audit logging.'
+    : 'Strict Confirmation Mode: read-only checks run automatically; every write action requires your explicit approval and is logged in assistant_actions.';
+  if (heroDesc) {
+    const idx = heroDesc.textContent.indexOf('Strict Confirmation Mode');
+    const idxAuto = heroDesc.textContent.indexOf('Autonomous Mode:');
+    if (idx >= 0) heroDesc.textContent = heroDesc.textContent.slice(0, idx) + modeCopy;
+    else if (idxAuto >= 0) heroDesc.textContent = heroDesc.textContent.slice(0, idxAuto) + modeCopy;
+  }
+  if (hint) hint.textContent = modeCopy;
+}
+
+function safeHref(rawUrl) {
+  const u = String(rawUrl || '')
+    .trim()
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+  if (!u) return null;
+  if (/^(?:javascript|data|vbscript):/i.test(u)) return null;
+  if (!/^https?:\/\//i.test(u) || /[\s<>"'`]/.test(u)) return null;
+  return escapeHtml(u);
+}
+
+function renderMd(s) {
+  // Strict escaping BEFORE any formatting (zero XSS), then
+  // fenced code blocks with copy button, tables in .table-wrap, blockquotes,
+  // KPI cards, headings, lists, safe links, inline code, and bold.
+  if (s === null || s === undefined) return '';
+  let text = String(s);
+  const FENCED = '\u0000F';
+  const fenced = [];
+  text = text.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\r?\n?([\s\S]*?)```/g, function (m, lang, code) {
+    const cleanLang = (lang || '').trim();
+    const langLabel = cleanLang ? escapeHtml(cleanLang) : 'TEXT';
+    const body = escapeHtml(String(code || '').replace(/^\r?\n/, ''));
+    fenced.push(
+      '<div class="md-code-wrap">' +
+      '<div class="md-code-head"><span class="md-code-lang">' + langLabel + '</span>' +
+      '<button type="button" class="copy-btn" data-copy-code="1">Copy</button></div>' +
+      '<pre class="md-code">' + body + '</pre></div>'
+    );
+    return FENCED + (fenced.length - 1) + '\u0000';
+  });
+
+  const h = escapeHtml(text);
+  const lines = h.split(/\r?\n/);
+  const out = [];
+
+  const inline = function (t) {
+    const codeTokens = [];
+    const linkTokens = [];
+    let res = String(t || '').replace(/`([^`]+)`/g, function (m, c) {
+      codeTokens.push('<code>' + c + '</code>');
+      return '\u0001C' + (codeTokens.length - 1) + '\u0001';
+    });
+    res = res.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, label, url) {
+      const safe = safeHref(url);
+      if (!safe) return label;
+      linkTokens.push('<a class="md-link" href="' + safe + '" target="_blank" rel="noopener noreferrer">' + label + '</a>');
+      return '\u0001L' + (linkTokens.length - 1) + '\u0001';
+    });
+    res = res.replace(/(https?:\/\/[^\s<]+)/gi, function (m, rawUrl) {
+      let cleanUrl = rawUrl;
+      let trailing = '';
+      const trailM = cleanUrl.match(/([.,;:!?]+)$/);
+      if (trailM) {
+        trailing = trailM[1];
+        cleanUrl = cleanUrl.slice(0, -trailing.length);
+      }
+      const safe = safeHref(cleanUrl);
+      if (!safe) return m;
+      linkTokens.push('<a class="md-link" href="' + safe + '" target="_blank" rel="noopener noreferrer">' + cleanUrl + '</a>');
+      return '\u0001L' + (linkTokens.length - 1) + '\u0001' + trailing;
+    });
+    res = res.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    res = res.replace(/\u0001L(\d+)\u0001/g, function (m, idx) { return linkTokens[Number(idx)]; });
+    res = res.replace(/\u0001C(\d+)\u0001/g, function (m, idx) { return codeTokens[Number(idx)]; });
+    return res;
+  };
+
+  const isFenced = (l) => new RegExp('^' + FENCED + '\\d+\\u0000$').test(l.trim());
+  const isTableLine = (l) => /^\s*\|.*\|\s*$/.test(l);
+  const isTableSep = (l) => /^\s*\|[\s:|-]+\|\s*$/.test(l);
+  const isQuoteLine = (l) => /^\s*&gt;\s?(.*)$/.test(l);
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fm = line.trim().match(new RegExp('^' + FENCED + '(\\d+)\\u0000$'));
+    if (fm) { out.push(fenced[Number(fm[1])]); i++; continue; }
+
+    if (isTableLine(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const headerCells = line.trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); });
+      i += 2;
+      const body = [];
+      while (i < lines.length && isTableLine(lines[i])) {
+        body.push(lines[i].trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); }));
+        i++;
+      }
+      let t = '<div class="table-wrap"><table class="md-table"><thead><tr>' +
+        headerCells.map(function (c) { return '<th>' + inline(c) + '</th>'; }).join('') +
+        '</tr></thead><tbody>';
+      body.forEach(function (r) {
+        t += '<tr>' + r.map(function (c) { return '<td>' + inline(c) + '</td>'; }).join('') + '</tr>';
+      });
+      t += '</tbody></table></div>';
+      out.push(t);
+      continue;
+    }
+
+    if (isQuoteLine(line)) {
+      const qLines = [];
+      while (i < lines.length && isQuoteLine(lines[i])) {
+        qLines.push(lines[i].replace(/^\s*&gt;\s?/, ''));
+        i++;
+      }
+      const qRaw = qLines.join('\n');
+      const warnCls = /^(?:(?:WARNING|ALERT|CAUTION|RISK)\b|\[SYSTEM GUARD\])/i.test(qRaw.trim()) ? ' md-quote-warn' : '';
+      out.push('<blockquote class="md-quote' + warnCls + '">' + qLines.map(inline).join('<br>') + '</blockquote>');
+      continue;
+    }
+
+    const hm = line.match(/^\s*(#{1,4})\s+(.*)$/);
+    if (hm) { out.push('<div class="md-h">' + inline(hm[2]) + '</div>'); i++; continue; }
+
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
+        i++;
+      }
+      const kpiPairs = [];
+      const kpiRe = /^(?:\*\*([^*]{1,42})\*\*|([A-Za-z0-9 _/%().-]{2,36})):\s+(.{1,80})$/;
+      let allKpi = items.length >= 2 && items.length <= 12;
+      if (allKpi) {
+        for (let k = 0; k < items.length; k++) {
+          const km = items[k].match(kpiRe);
+          if (!km) { allKpi = false; break; }
+          kpiPairs.push([km[1] || km[2], km[3]]);
+        }
+      }
+      if (allKpi) {
+        out.push('<div class="md-kpi-grid">' + kpiPairs.map(function (pair) {
+          return '<div class="md-kpi-card"><div class="md-kpi-k">' + pair[0] + '</div><div class="md-kpi-v">' + inline(pair[1]) + '</div></div>';
+        }).join('') + '</div>');
+      } else {
+        out.push('<ul class="md-list">' + items.map(function (it) { return '<li>' + inline(it) + '</li>'; }).join('') + '</ul>');
+      }
+      continue;
+    }
+
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, ''));
+        i++;
+      }
+      out.push('<ol class="md-list">' + items.map(function (it) { return '<li>' + inline(it) + '</li>'; }).join('') + '</ol>');
+      continue;
+    }
+
+    if (line.trim() === '') { i++; continue; }
+    const para = [line];
+    i++;
+    while (i < lines.length && lines[i].trim() !== '' &&
+           !isTableLine(lines[i]) && !isQuoteLine(lines[i]) && !/^\s*#/.test(lines[i]) &&
+           !/^\s*[-*]\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+           !isFenced(lines[i])) {
+      para.push(lines[i]);
+      i++;
+    }
+    out.push('<p class="md-p">' + para.map(inline).join('<br>') + '</p>');
+  }
+  let html = out.join('\n');
+  html = html.replace(new RegExp(FENCED + '(\\d+)\\u0000', 'g'), function (m, idx) { return fenced[Number(idx)]; });
+  return html;
+}
+
+function copyToClipboard(text, btn) {
+  const content = String(text || '');
+  const markCopied = function () {
+    if (!btn) return;
+    const orig = btn.dataset.origLabel || btn.textContent || 'Copy';
+    btn.dataset.origLabel = orig;
+    btn.textContent = 'Copied';
+    btn.classList.add('copied');
+    setTimeout(function () {
+      btn.textContent = orig;
+      btn.classList.remove('copied');
+    }, 1800);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(content).then(markCopied).catch(function () {
+      _fallbackCopy(content, markCopied);
+    });
+    return;
+  }
+  _fallbackCopy(content, markCopied);
+}
+
+function _fallbackCopy(content, onOk) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = content;
+    ta.setAttribute('readonly', 'readonly');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok && onOk) onOk();
+    else showStatusBanner('Copy failed: clipboard access is blocked in this browser context.');
+  } catch (e) {
+    showStatusBanner('Copy failed: ' + (e && e.message ? e.message : e));
+  }
+}
+
+function addMsg(role, text, metaInfo) {
+  const empty = $('#empty-state');
+  if (empty) empty.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div._rawText = String(text || '');
+  let bar = '';
+  if (role === 'assistant') {
+    const ev = (metaInfo && Array.isArray(metaInfo.toolEvents) && metaInfo.toolEvents.length)
+      ? metaInfo.toolEvents
+      : ((metaInfo && Array.isArray(metaInfo.toolsUsed) && metaInfo.toolsUsed.length)
+        ? metaInfo.toolsUsed.map(function (n) { return { tool: n, duration_ms: null, kind: 'read', status: 'ok' }; })
+        : []);
+    if (ev.length) {
+      let pills = '';
+      ev.forEach(function (e) {
+        const cls = e.status === 'error' ? 'error' : (e.status === 'pending' ? 'pending' : (e.kind === 'write' ? 'write' : 'read'));
+        pills += '<span class="tool-pill ' + cls + '">' + escapeHtml(e.tool || e || '') +
+               (e.duration_ms != null ? ' <span class="tp-ms">' + escapeHtml(String(e.duration_ms)) + ' ms</span>' : '') + '</span>';
+      });
+      if (metaInfo && metaInfo.durationMs) {
+        pills += '<span class="tool-pill total">' + escapeHtml(String(metaInfo.durationMs)) + ' ms total</span>';
+      }
+      const totalLabel = (metaInfo && metaInfo.durationMs) ? (' - ' + escapeHtml(String(metaInfo.durationMs)) + ' ms') : '';
+      bar = '<details class="tool-trace-details">' +
+        '<summary class="tool-trace-summary">Tools used (' + ev.length + ')' + totalLabel + '</summary>' +
+        '<div class="tool-trace-bar">' + pills + '</div></details>';
+    }
+  }
+  const bubbleHtml = (role === 'assistant') ? renderMd(text) : escapeHtml(text);
+  const isTruncated = (role === 'assistant') && (
+    Boolean(metaInfo && metaInfo.truncated) || String(text || '').indexOf('[TRUNCATED]') !== -1
+  );
+  const truncHtml = isTruncated
+    ? '<div class="truncated-badge" role="status">TRUNCATED - Output reached token limit. Ask "continue" for the rest.</div>'
+    : '';
+  const footHtml = (role === 'assistant' && div._rawText.trim())
+    ? '<div class="msg-foot"><button type="button" class="msg-copy-btn" data-copy-msg="1">Copy</button></div>'
+    : '';
+  div.innerHTML = bar + '<div class="bubble">' + bubbleHtml + truncHtml + footHtml + '</div>';
+  $('#messages').appendChild(div);
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  return div;
+}
+
+function addTyping() {
+  removeTyping();
+  typingStartedAt = Date.now();
+  const div = document.createElement('div');
+  div.className = 'msg assistant';
+  div.id = 'typing';
+  div.innerHTML = '<div class="bubble typing" role="status" aria-live="polite">' +
+    '<span class="typing-dots"><i></i><i></i><i></i></span>' +
+    '<span class="typing-label" id="typing-elapsed">Agent working... 0.0s</span></div>';
+  $('#messages').appendChild(div);
+  typingTimer = setInterval(function () {
+    const lbl = $('#typing-elapsed');
+    if (!lbl) return;
+    const sec = ((Date.now() - typingStartedAt) / 1000).toFixed(1);
+    lbl.textContent = 'Agent working... ' + sec + 's';
+  }, 250);
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+}
+
+function removeTyping() {
+  if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
+  const t = $('#typing');
+  if (t) t.remove();
+}
+
+// --- Multi-action confirmation cards (zero inline onclick) ---
+function _fmtParamValue(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object') {
+    try { return JSON.stringify(v); } catch (e) { return String(v); }
+  }
+  return String(v);
+}
+
+function _fmtActionResult(a, status) {
+  if (status === 'rejected' || status === 'cancelled') return 'Action cancelled: no write was performed.';
+  if (status === 'expired') return 'Action expired (24 h limit): please re-run the request.';
+  const r = a.result;
+  if (r === null || r === undefined || r === '') {
+    return (status === 'failed' ? 'FAILED: Execution failed (no detail returned).' : 'EXECUTED: Action logged in assistant_actions.');
+  }
+  let s = r;
+  if (typeof s === 'object') { try { s = JSON.stringify(s, null, 1); } catch (e) { s = String(s); } }
+  s = String(s).replace(/^(?:FAILED|EXECUTED):\s*/i, '');
+  return (status === 'failed' ? 'FAILED: ' : 'EXECUTED: ') + s.slice(0, 800);
+}
+
+function _renderNestedActionParams(params) {
+  let out = '';
+  if (Array.isArray(params.emails) && params.emails.length) {
+    out += '<div class="action-nested-box"><div class="anb-title">Outbound emails (' + params.emails.length + ')</div>';
+    params.emails.slice(0, 10).forEach(function (em) {
+      if (!em || typeof em !== 'object') return;
+      const fromAddr = em.from_email || ((em.from_alias || 'sales') + (em.domain ? '@' + em.domain : ''));
+      const toAddr = em.to_email || em.to || '';
+      const subj = em.subject || '';
+      const rawBody = String(em.body || '');
+      const excerpt = rawBody.length > 240 ? rawBody.slice(0, 240) + '...' : rawBody;
+      out += '<div class="anb-item"><div class="anb-meta">' +
+        '<b>From:</b> ' + escapeHtml(fromAddr) +
+        ' &middot; <b>To:</b> ' + escapeHtml(toAddr) +
+        '<br><b>Subject:</b> ' + escapeHtml(subj) + '</div>' +
+        (excerpt ? '<div class="anb-body">' + escapeHtml(excerpt) + '</div>' : '') +
+        '</div>';
+    });
+    if (params.emails.length > 10) {
+      out += '<div class="anb-body">+' + (params.emails.length - 10) + ' more email(s)</div>';
+    }
+    out += '</div>';
+  }
+  const extraRows = [];
+  if (params.fields && typeof params.fields === 'object' && !Array.isArray(params.fields)) {
+    Object.keys(params.fields).forEach(function (fk) {
+      const fv = params.fields[fk];
+      if (fv !== '' && fv !== null && fv !== undefined) {
+        extraRows.push([fk, _fmtParamValue(fv)]);
+      }
+    });
+  }
+  Object.keys(params).forEach(function (k) {
+    if (k === 'emails' || k === 'fields') return;
+    const v = params[k];
+    if (v === null || v === undefined || typeof v !== 'object') return;
+    if (Array.isArray(v)) {
+      if (!v.length) return;
+      const preview = v.slice(0, 6).map(function (it) { return _fmtParamValue(it); }).join(' | ');
+      const suffix = v.length > 6 ? ' (+' + (v.length - 6) + ' more)' : '';
+      extraRows.push([k + ' (' + v.length + ')', (preview + suffix).slice(0, 360)]);
+    } else {
+      const keys = Object.keys(v);
+      if (!keys.length) return;
+      extraRows.push([k, _fmtParamValue(v).slice(0, 360)]);
+    }
+  });
+  if (extraRows.length) {
+    out += '<div class="action-params-grid">';
+    extraRows.slice(0, 14).forEach(function (pair) {
+      out += '<div class="apg-k">' + escapeHtml(pair[0]) + '</div><div class="apg-v">' + escapeHtml(pair[1]) + '</div>';
+    });
+    out += '</div>';
+  }
+  return out;
+}
+
+function appendActionCard(a) {
+  const card = document.createElement('div');
+  card.className = 'action-card';
+  const status = a.status || 'pending';
+  let badge;
+  if (status === 'executed' || status === 'done') badge = ['executed', 'EXECUTED'];
+  else if (status === 'rejected' || status === 'cancelled') badge = ['cancelled', 'CANCELLED'];
+  else if (status === 'expired') badge = ['cancelled', 'EXPIRED'];
+  else if (status === 'failed') badge = ['failed', 'FAILED'];
+  else badge = ['awaiting', 'AWAITING CONFIRMATION'];
+  card.classList.add(badge[0]);
+  const aid = (a.id != null) ? a.id : a.action_id;
+  if (aid != null) card.id = 'ac-' + aid;
+  const targets = (a.target_domains && a.target_domains.length) ? a.target_domains
+    : ((a.domain && a.domain !== 'portfolio.db' && a.domain !== 'CRM') ? [a.domain] : []);
+  let html = '<div class="ac-head"><span class="action-badge ' + badge[0] + '">' + badge[1] + '</span>' +
+    escapeHtml(a.action_type || a.action || 'action') +
+    ' <span style="font-weight:600;color:var(--muted);font-size:11px;">(action #' + escapeHtml(String(aid != null ? aid : '?')) + ')</span></div>';
+  if (targets.length) {
+    html += '<div class="ac-targets">' + targets.slice(0, 12).map(function (t) {
+      return '<span class="ac-target">' + escapeHtml(t) + '</span>';
+    }).join('') + (targets.length > 12 ? '<span class="ac-target">+' + (targets.length - 12) + ' more</span>' : '') + '</div>';
+  }
+  const params = (a.payload && typeof a.payload === 'object') ? a.payload : {};
+  const keys = Object.keys(params).filter(function (k) {
+    const v = params[k];
+    return v !== '' && v !== null && v !== undefined && typeof v !== 'object';
+  });
+  if (keys.length) {
+    html += '<div class="action-params-grid">';
+    keys.slice(0, 12).forEach(function (k) {
+      html += '<div class="apg-k">' + escapeHtml(k) + '</div><div class="apg-v">' + escapeHtml(_fmtParamValue(params[k])) + '</div>';
+    });
+    html += '</div>';
+  }
+  html += _renderNestedActionParams(params);
+  if (status === 'pending') {
+    html += '<div class="ac-btns">' +
+      '<button type="button" class="ac-btn ac-approve">Confirm &amp; Execute</button>' +
+      '<button type="button" class="ac-btn ac-reject">Cancel</button></div>';
+  }
+  html += '<div class="action-result-box"></div>';
+  card.innerHTML = html;
+  if (status === 'pending') {
+    card.querySelector('.ac-approve').addEventListener('click', function () { confirmActionSingle(aid, true, card); });
+    card.querySelector('.ac-reject').addEventListener('click', function () { confirmActionSingle(aid, false, card); });
+  } else {
+    const box = card.querySelector('.action-result-box');
+    const t = _fmtActionResult(a, status);
+    if (t) { box.style.display = 'block'; box.textContent = t; }
+  }
+  return card;
+}
+
+function appendActionCardsGroup(actionsList) {
+  if (!actionsList || !actionsList.length) return;
+  const group = document.createElement('div');
+  group.className = 'msg assistant';
+  const wrap = document.createElement('div');
+  wrap.className = 'action-group';
+  const pending = actionsList.filter(function (a) { return a.status === 'pending'; });
+  if (pending.length >= 2) {
+    const bar = document.createElement('div');
+    bar.className = 'action-group-bar';
+    bar.innerHTML = '<span>' + pending.length + ' actions awaiting your confirmation</span><span class="agb-spacer"></span>' +
+      '<button type="button" class="ac-btn ac-approve">Confirm All (' + pending.length + ')</button>' +
+      '<button type="button" class="ac-btn ac-reject">Cancel All</button>';
+    const ids = pending.map(function (a) { return Number(a.id != null ? a.id : a.action_id); }).filter(function (n) { return n > 0; });
+    bar.querySelector('.ac-approve').addEventListener('click', function () { confirmActionsBatch(ids, true, group); });
+    bar.querySelector('.ac-reject').addEventListener('click', function () { confirmActionsBatch(ids, false, group); });
+    wrap.appendChild(bar);
+  }
+  actionsList.forEach(function (a) { wrap.appendChild(appendActionCard(a)); });
+  group.appendChild(wrap);
+  $('#messages').appendChild(group);
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  return group;
+}
+
+function _applyCardOutcome(card, res, ok) {
+  const box = card.querySelector('.action-result-box');
+  const badgeEl = card.querySelector('.action-badge');
+  const data = (res && typeof res === 'object') ? res : { error: 'no result returned' };
+  delete card.dataset.busy;
+  card.classList.remove('awaiting', 'executed', 'cancelled', 'failed');
+  box.style.display = 'block';
+  card.querySelectorAll('.ac-btns').forEach(function (b) { b.remove(); });
+  if (!ok || data.error || data.status === 'blocked_cross_conversation') {
+    card.classList.add('failed'); badgeEl.className = 'action-badge failed'; badgeEl.textContent = 'FAILED';
+    box.textContent = 'Error: ' + (data.error || data.status || 'unknown');
+  } else if (data.status === 'rejected' || data.status === 'cancelled') {
+    card.classList.add('cancelled'); badgeEl.className = 'action-badge cancelled'; badgeEl.textContent = 'CANCELLED';
+    box.textContent = _fmtActionResult(data, 'rejected');
+  } else if (data.status === 'expired') {
+    card.classList.add('cancelled'); badgeEl.className = 'action-badge cancelled'; badgeEl.textContent = 'EXPIRED';
+    box.textContent = _fmtActionResult(data, 'expired');
+  } else if (data.status === 'failed') {
+    card.classList.add('failed'); badgeEl.className = 'action-badge failed'; badgeEl.textContent = 'FAILED';
+    box.textContent = _fmtActionResult(data, 'failed');
+  } else {
+    card.classList.add('executed'); badgeEl.className = 'action-badge executed'; badgeEl.textContent = 'EXECUTED';
+    box.textContent = _fmtActionResult(data, 'done');
+  }
+  const groupWrap = card.closest('.action-group');
+  if (groupWrap && !groupWrap.querySelector('.action-card .ac-btns')) {
+    groupWrap.querySelectorAll('.action-group-bar').forEach(function (bar) { bar.remove(); });
+  }
+}
+
+async function confirmActionSingle(aid, approve, card) {
+  if (!card || card.dataset.busy === '1') return;
+  card.dataset.busy = '1';
+  card.querySelectorAll('.ac-btn').forEach(function (b) {
+    b.disabled = true;
+    b.setAttribute('aria-busy', 'true');
+  });
+  try {
+    const r = await fetch('/api/assistant/confirm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+      body: JSON.stringify({ action_id: aid, approve: approve, conversation_id: activeConversationId })
+    });
+    const j = await r.json().catch(function () { return null; });
+    if (!r.ok || !j) {
+      const errMsg = (j && j.error) ? j.error : ('Server error (HTTP ' + r.status + ')');
+      _applyCardOutcome(card, { error: errMsg }, false);
+      showStatusBanner(errMsg);
+      return;
+    }
+    _applyCardOutcome(card, j, Boolean(j.success));
+  } catch (e) {
+    delete card.dataset.busy;
+    const msg = 'Network error: ' + (e && e.message ? e.message : e);
+    const box = card.querySelector('.action-result-box');
+    box.style.display = 'block';
+    box.textContent = msg;
+    showStatusBanner(msg);
+    card.querySelectorAll('.ac-btn').forEach(function (b) {
+      b.disabled = false;
+      b.removeAttribute('aria-busy');
+    });
+  }
+}
+
+async function confirmActionsBatch(ids, approve, group) {
+  if (!group || group.dataset.busy === '1') return;
+  group.dataset.busy = '1';
+  group.querySelectorAll('.ac-btn').forEach(function (b) {
+    b.disabled = true;
+    b.setAttribute('aria-busy', 'true');
+  });
+  try {
+    const r = await fetch('/api/assistant/confirm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+      body: JSON.stringify({ action_ids: ids, approve: approve, conversation_id: activeConversationId })
+    });
+    const j = await r.json().catch(function () { return null; });
+    if (!r.ok || !j) {
+      // CON-F9 (BATCH-2): a non-2xx must be VISIBLE, never silent.
+      const errMsg = (j && j.error) ? j.error : ('Server error (HTTP ' + r.status + ')');
+      ids.forEach(function (aid) {
+        const card = group.querySelector('#ac-' + aid);
+        if (card) _applyCardOutcome(card, { error: errMsg }, false);
+      });
+      group.querySelectorAll('.action-group-bar').forEach(function (bar) { bar.remove(); });
+      showStatusBanner(errMsg);
+      return;
+    }
+    const results = (j && Array.isArray(j.results)) ? j.results : [];
+    const byId = {};
+    results.forEach(function (item) {
+      if (item && typeof item === 'object' && item.action_id != null) {
+        byId[Number(item.action_id)] = item;
+      }
+    });
+    ids.forEach(function (aid, i) {
+      const card = group.querySelector('#ac-' + aid);
+      if (!card) return;
+      const item = byId[Number(aid)] || results[i] || { error: 'no result returned' };
+      const itemOk = Boolean(item && !item.error && item.status !== 'failed' && item.status !== 'blocked_cross_conversation');
+      _applyCardOutcome(card, item, itemOk);
+    });
+    group.querySelectorAll('.action-group-bar').forEach(function (bar) { bar.remove(); });
+  } catch (e) {
+    // CON-F9 (BATCH-2): network/parse failures must be VISIBLE on the cards.
+    const msg = 'Network error: ' + (e && e.message ? e.message : e);
+    ids.forEach(function (aid) {
+      const card = group.querySelector('#ac-' + aid);
+      if (card) _applyCardOutcome(card, { error: msg }, false);
+    });
+    group.querySelectorAll('.action-group-bar').forEach(function (bar) { bar.remove(); });
+    showStatusBanner(msg);
+  } finally {
+    delete group.dataset.busy;
+  }
+}
+
+function _renderAssistantResponse(j) {
+  if (typeof j.auto_execute_enabled === 'boolean') {
+    updateModeIndicator(j.auto_execute_enabled);
+  }
+  if (j.conversation_id) activeConversationId = Number(j.conversation_id);
+  addMsg('assistant', j.reply || '', {
+    toolEvents: j.tool_events || [],
+    toolsUsed: j.tools_used || [],
+    durationMs: j.duration_ms || 0,
+    truncated: Boolean(j.truncated)
+  });
+  const actionsList = (Array.isArray(j.actions) && j.actions.length) ? j.actions : (j.action ? [j.action] : []);
+  if (actionsList.length) appendActionCardsGroup(actionsList);
+  loadConversations();
+}
+
+async function _recoverAfter504(cid, errLabel) {
+  showStatusBanner('Gateway timeout (HTTP 504): reloading persisted conversation...');
+  let recoveredCid = Number(cid || 0);
+  if (!recoveredCid) {
+    try {
+      const cr = await fetch('/api/assistant/conversations');
+      const cj = await cr.json().catch(function () { return null; });
+      const convs = (cj && cj.conversations) || [];
+      if (convs.length && convs[0].id) recoveredCid = Number(convs[0].id);
+    } catch (e) {
+      showStatusBanner((errLabel || 'Gateway timeout (504)') + ' - recovery failed: ' + (e && e.message ? e.message : e));
+      return;
+    }
+  }
+  if (recoveredCid) {
+    await openConversation(recoveredCid);
+    loadConversations();
+    showStatusBanner('Recovered persisted conversation #' + recoveredCid + ' after gateway timeout (504).');
+    return;
+  }
+  addMsg('assistant', 'Error: ' + (errLabel || 'Gateway timeout (HTTP 504)'), null);
+  showStatusBanner(errLabel || 'Gateway timeout (HTTP 504)');
+}
+
+async function _pollAssistantJob(jobId, cid) {
+  let transientErrors = 0;
+  for (let attempt = 0; attempt < 240; attempt++) {
+    await new Promise(function (resolve) { setTimeout(resolve, 1500); });
+    const jr = await fetch('/api/jobs/' + encodeURIComponent(jobId));
+    if (jr.status === 502 || jr.status === 503 || jr.status === 504) {
+      transientErrors += 1;
+      if (transientErrors >= 3) {
+        await _recoverAfter504(cid, 'Gateway timeout (HTTP ' + jr.status + ') while polling assistant job.');
+        return null;
+      }
+      continue;
+    }
+    const jj = await jr.json().catch(function () { return null; });
+    if (!jr.ok || !jj) {
+      throw new Error((jj && jj.error) ? jj.error : ('Job poll failed (HTTP ' + jr.status + ')'));
+    }
+    if (jj.status === 'done') {
+      return jj.result || {};
+    }
+    if (jj.status === 'error') {
+      throw new Error(jj.error || 'Assistant job failed');
+    }
+  }
+  throw new Error('Assistant job timed out while polling.');
+}
+
+async function askFromText(text) {
+  if (busy || !String(text || '').trim()) return;
+  busy = true;
+  sendBtn.disabled = true;
+  sendBtn.setAttribute('aria-busy', 'true');
+  clearStatusBanner();
+  addMsg('user', text);
+  addTyping();
+
+  const pSel = $('#assistant-provider-select');
+  const mSel = $('#assistant-model-select');
+  const chosenProvider = pSel ? pSel.value : null;
+  const chosenModel = mSel ? mSel.value : null;
+
+  try {
+    const r = await fetch('/api/assistant/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+      body: JSON.stringify({
+        message: text,
+        provider: chosenProvider,
+        model: chosenModel,
+        conversation_id: activeConversationId,
+        async_job: true
+      })
+    });
+    if (r.status === 504) {
+      removeTyping();
+      await _recoverAfter504(activeConversationId, 'Gateway timeout (HTTP 504) on /api/assistant/chat.');
+      return;
+    }
+    const j = await r.json().catch(function () { return null; });
+    if (r.status === 202 && j && j.success && j.async && j.job_id) {
+      if (j.conversation_id) activeConversationId = Number(j.conversation_id);
+      const finalRes = await _pollAssistantJob(j.job_id, activeConversationId);
+      removeTyping();
+      if (!finalRes) return;
+      if (finalRes.success === false) {
+        const errMsg = finalRes.error || 'Assistant execution failed';
+        addMsg('assistant', 'Error: ' + errMsg, null);
+        showStatusBanner(errMsg);
+        return;
+      }
+      _renderAssistantResponse(finalRes);
+      return;
+    }
+    removeTyping();
+    if (!r.ok || !j || !j.success) {
+      const errMsg = (j && j.error) ? j.error : ('Server error (HTTP ' + r.status + ')');
+      addMsg('assistant', 'Error: ' + errMsg, null);
+      showStatusBanner(errMsg);
+      return;
+    }
+    _renderAssistantResponse(j);
+  } catch (e) {
+    removeTyping();
+    const errMsg = 'Network error: ' + (e && e.message ? e.message : e);
+    addMsg('assistant', errMsg, null);
+    showStatusBanner(errMsg);
+  } finally {
+    removeTyping();
+    busy = false;
+    sendBtn.disabled = false;
+    sendBtn.removeAttribute('aria-busy');
+    input.focus();
+  }
+}
+
+function send() {
+  if (busy) return;
+  const text = input.value;
+  if (!text.trim()) return;
+  input.value = '';
+  input.style.height = 'auto';
+  input.style.overflowY = 'hidden';
+  askFromText(text);
+}
+
+function ask(card) {
+  const hidden = card ? card.querySelector('input') : null;
+  if (!hidden) return;
+  const promptText = String(hidden.value || '');
+  if (card.getAttribute('data-prefill') === '1') {
+    input.value = promptText;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 130) + 'px';
+    input.style.overflowY = input.scrollHeight > 130 ? 'auto' : 'hidden';
+    input.focus();
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(promptText.length, promptText.length);
+    }
+    return;
+  }
+  askFromText(promptText);
+}
+
+const quickCardsEl = $('#quick-cards');
+if (quickCardsEl) {
+  quickCardsEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target && e.target.closest ? e.target.closest('.card') : null;
+    if (!card) return;
+    e.preventDefault();
+    ask(card);
+  });
+}
+
+function newConversation() {
+  activeConversationId = null;
+  $('#messages').innerHTML = '';
+  clearStatusBanner();
+  const es = $('#empty-state');
+  es.style.display = '';
+  document.querySelectorAll('#history-list .h-item').forEach(el => el.classList.remove('active'));
+  loadConversations();
+  closeSidebar();
+  input.focus();
+}
+
+// --- Persistent conversations (clickable history + delete + mobile drawer) ---
+function fmtConvTs(ts) {
+  if (!ts) return '';
+  const d = new Date(String(ts).replace(' ', 'T'));
+  if (isNaN(d.getTime())) return String(ts).slice(0, 16).replace('T', ' ');
+  const pad = (n) => String(n).padStart(2, '0');
+  const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  if (d.toDateString() === new Date().toDateString()) return 'today ' + hm;
+  return pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + '/' + String(d.getFullYear()).slice(2) + ' ' + hm;
+}
+
+async function loadConversations() {
+  const list = $('#history-list');
+  try {
+    const r = await fetch('/api/assistant/conversations');
+    const j = await r.json().catch(function () { return null; });
+    if (!r.ok || !j) {
+      const msg = 'Conversations unavailable (HTTP ' + r.status + ')';
+      if (list) list.innerHTML = '<div class="h-item" style="color:#fda4af">' + escapeHtml(msg) + '</div>';
+      showStatusBanner(msg);
+      return;
+    }
+    const convs = (j && j.conversations) || [];
+    if (!convs.length) { list.innerHTML = '<div class="h-item" style="color:#64748b">No conversations yet...</div>'; return; }
+    list.innerHTML = convs.map(c => {
+      const active = (c.id === activeConversationId) ? ' active' : '';
+      const title = c.title || ('Conversation #' + c.id);
+      return '<div class="h-item' + active + '" data-cid="' + c.id + '" title="' + escapeHtml(title) + '">' +
+        '<div class="h-main"><div class="h-title">' + escapeHtml(title) + '</div>' +
+        '<span class="h-ts">' + escapeHtml(fmtConvTs(c.updated_at)) + ' | ' + (c.message_count || 0) + ' msgs</span></div>' +
+        '<button class="h-del" data-del-cid="' + c.id + '" aria-label="Delete conversation">&times;</button>' +
+        '</div>';
+    }).join('');
+  } catch (e) {
+    const msg = 'Failed to load conversations: ' + (e && e.message ? e.message : e);
+    if (list) list.innerHTML = '<div class="h-item" style="color:#fda4af">' + escapeHtml(msg) + '</div>';
+    showStatusBanner(msg);
+  }
+}
+
+async function openConversation(cid) {
+  try {
+    clearStatusBanner();
+    const r = await fetch('/api/assistant/conversations/' + Number(cid));
+    const j = await r.json().catch(function () { return null; });
+    if (!r.ok || !j || !j.success) {
+      showStatusBanner((j && j.error) ? j.error : ('Unable to open conversation (HTTP ' + r.status + ')'));
+      return;
+    }
+    if (typeof j.auto_execute_enabled === 'boolean') {
+      updateModeIndicator(j.auto_execute_enabled);
+    }
+    activeConversationId = Number(j.conversation.id);
+    document.querySelectorAll('#history-list .h-item').forEach(el => {
+      el.classList.toggle('active', Number(el.getAttribute('data-cid')) === activeConversationId);
+    });
+    $('#messages').innerHTML = '';
+    const es = $('#empty-state');
+    if (es) es.style.display = 'none';
+    const actionsById = {};
+    (j.actions || []).forEach(a => { actionsById[a.id] = a; });
+    (j.messages || []).forEach(m => {
+      const isAst = m.role !== 'user';
+      const meta = (isAst && Array.isArray(m.tool_events) && m.tool_events.length)
+        ? { toolEvents: m.tool_events }
+        : null;
+      addMsg(isAst ? 'assistant' : 'user', m.content || '', meta);
+      const aids = (Array.isArray(m.action_ids) && m.action_ids.length) ? m.action_ids : (m.action_id ? [m.action_id] : []);
+      const found = aids.map(id => actionsById[id]).filter(Boolean);
+      if (found.length) appendActionCardsGroup(found);
+    });
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+    input.focus();
+    closeSidebar();
+  } catch (e) {
+    showStatusBanner('Failed to open conversation: ' + (e && e.message ? e.message : e));
+  }
+}
+
+async function deleteConversation(cid) {
+  if (!window.confirm('Delete this conversation history?')) return;
+  try {
+    const r = await fetch('/api/assistant/conversations/' + Number(cid), {
+      method: 'DELETE', headers: { 'X-CSRF-Token': CSRF_TOKEN }
+    });
+    if (!r.ok) {
+      // CON-F9 (BATCH-2): a failed delete must be VISIBLE, never silent.
+      const msg = 'Delete failed (HTTP ' + r.status + ') - the conversation was not deleted.';
+      showStatusBanner(msg);
+      alert(msg);
+      return;
+    }
+    if (activeConversationId === Number(cid)) newConversation();
+    loadConversations();
+  } catch (e) {
+    // CON-F9 (BATCH-2): network failures must be VISIBLE.
+    const msg = 'Delete failed: ' + (e && e.message ? e.message : e);
+    showStatusBanner(msg);
+    alert(msg);
+  }
+}
+
+function toggleSidebar() {
+  const sb = $('#sidebar'), bd = $('#sb-backdrop');
+  const open = sb.classList.toggle('sb-open');
+  bd.classList.toggle('show', open);
+}
+function closeSidebar() {
+  const sb = $('#sidebar'), bd = $('#sb-backdrop');
+  if (sb) sb.classList.remove('sb-open');
+  if (bd) bd.classList.remove('show');
+}
+
+async function initAiProviders() {
+  try {
+    const r = await fetch('/api/ai/providers');
+    const data = await r.json().catch(function () { return null; });
+    if (!r.ok || !data || !data.providers) {
+      showStatusBanner('AI providers unavailable (HTTP ' + r.status + ')');
+      return;
+    }
+    assistantAiCache = data;
+
+    const pSel = $('#assistant-provider-select');
+    const saved = data.saved_preferences || {};
+    const activeP = saved.provider || data.active_provider || 'gemini';
+
+    if (pSel) {
+      pSel.innerHTML = Object.keys(data.providers).map(k => {
+        const p = data.providers[k];
+        const label = p.label + (p.configured ? ' (OK)' : ' (No key)');
+        return '<option value="' + k + '"' + (k === activeP ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+      }).join('');
+    }
+    updateModelOptions(activeP);
+  } catch (e) {
+    showStatusBanner('Failed to load AI providers: ' + (e && e.message ? e.message : e));
+  }
+}
+
+function updateModelOptions(providerKey) {
+  const mSel = $('#assistant-model-select');
+  if (!mSel || !assistantAiCache) return;
+  const pObj = (assistantAiCache.providers && assistantAiCache.providers[providerKey]) || {};
+  const models = pObj.models || [];
+  const saved = (assistantAiCache.saved_preferences && assistantAiCache.saved_preferences.model) || pObj.current_model || models[0] || '';
+
+  if (models.length > 0) {
+    mSel.innerHTML = models.map(m => {
+      return '<option value="' + escapeHtml(m) + '"' + (m === saved ? ' selected' : '') + '>' + escapeHtml(m) + '</option>';
+    }).join('');
+  } else {
+    mSel.innerHTML = '<option value="">Set in ' + escapeHtml(pObj.model_env || '*_MODEL') + ' (.env)</option>';
+  }
+}
+
+function onAssistantProviderChange() {
+  const pSel = $('#assistant-provider-select');
+  if (!pSel) return;
+  updateModelOptions(pSel.value);
+  saveAiPreference();
+}
+
+function onAssistantModelChange() {
+  saveAiPreference();
+}
+
+async function saveAiPreference() {
+  const pSel = $('#assistant-provider-select');
+  const mSel = $('#assistant-model-select');
+  if (!pSel || !mSel) return;
+  try {
+    const r = await fetch('/api/ai/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+      body: JSON.stringify({ provider: pSel.value, model: mSel.value })
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(function () { return null; });
+      showStatusBanner((j && j.error) ? j.error : ('Failed to save AI preference (HTTP ' + r.status + ')'));
+    }
+  } catch (e) {
+    showStatusBanner('Failed to save AI preference: ' + (e && e.message ? e.message : e));
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initAiProviders();
+  loadConversations();
+  const banner = $('#assistant-status-banner');
+  if (banner) {
+    banner.addEventListener('click', (e) => {
+      if (e.target.closest('[data-dismiss-banner]')) clearStatusBanner();
+    });
+  }
+  const msgsEl = $('#messages');
+  if (msgsEl) {
+    msgsEl.addEventListener('click', (e) => {
+      const codeBtn = e.target.closest('[data-copy-code]');
+      if (codeBtn) {
+        const wrap = codeBtn.closest('.md-code-wrap');
+        const pre = wrap ? wrap.querySelector('pre.md-code') : null;
+        if (pre) copyToClipboard(pre.textContent || '', codeBtn);
+        return;
+      }
+      const msgBtn = e.target.closest('[data-copy-msg]');
+      if (msgBtn) {
+        const msgEl = msgBtn.closest('.msg');
+        if (msgEl) copyToClipboard(msgEl._rawText || '', msgBtn);
+      }
+    });
+  }
+  $('#history-list').addEventListener('click', (e) => {
+    const del = e.target.closest('.h-del');
+    if (del) {
+      e.stopPropagation();
+      const dcid = Number(del.getAttribute('data-del-cid'));
+      if (dcid) deleteConversation(dcid);
+      return;
+    }
+    const item = e.target.closest('.h-item');
+    if (item) {
+      const cid = Number(item.getAttribute('data-cid'));
+      if (cid) openConversation(cid);
+    }
+  });
+  input.focus();
+});
+</script>
+</body>
+</html>

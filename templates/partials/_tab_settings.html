@@ -1,0 +1,766 @@
+<section id="view-settings" class="dh-view-section">
+
+    <!-- SETTINGS PANEL HEADER -->
+    <div class="dh-card" style="margin-bottom:18px;">
+        <div class="dh-card-header" style="border-bottom:none;">
+            <div>
+                <div class="dh-card-title" style="font-size:18px;">
+                    <svg width="20" height="20" style="color:var(--dh-emerald-600);"><use href="#icon-settings"></use></svg>
+                    <span>Settings &amp; Investor Command Console</span>
+                </div>
+                <p style="font-size:13px; color:var(--dh-text-secondary); margin-top:4px;">
+                    Centralized control of the API connectors (.env), the nameserver locking policy, and the {{ db_table_count }} tables of <code>portfolio.db</code> (Local &amp; VPS).
+                </p>
+            </div>
+            <div class="dh-toolbar-controls">
+                <button type="button" class="dh-btn dh-btn-outline" onclick="refreshAllSettingsData()">
+                    <svg width="14" height="14"><use href="#icon-refresh"></use></svg>
+                    <span>Refresh Status</span>
+                </button>
+                <a href="/api/settings/backup-db?mode=safe" class="dh-btn dh-btn-dark" title="Download a consistent copy WITHOUT secrets (safe to share)">
+                    <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                    <span>Safe Backup (No Secrets)</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6 SETTINGS SUBTABS BAR -->
+    <div class="dh-subtabs-bar">
+        <button type="button" class="dh-subtab-btn active" data-settings-tab="settings-apis" onclick="openSettingsSubtab('settings-apis', this)">
+            <svg width="15" height="15"><use href="#icon-automations"></use></svg>
+            <span>1. API Connectors (.env &amp; UI)</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-nslock" onclick="openSettingsSubtab('settings-nslock', this)">
+            <svg width="15" height="15"><use href="#icon-lock"></use></svg>
+            <span>2. NS Lock &amp; Active Records</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-dns" onclick="openSettingsSubtab('settings-dns', this)">
+            <svg width="15" height="15"><use href="#icon-shield"></use></svg>
+            <span>3. TXT Ownership Center &amp; DNS Presets</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-pricing" onclick="openSettingsSubtab('settings-pricing', this)">
+            <svg width="15" height="15"><use href="#icon-dollar"></use></svg>
+            <span>4. Financial Calibration &amp; Defaults</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-purelymail" onclick="openSettingsSubtab('settings-purelymail', this)">
+            <svg width="15" height="15"><use href="#icon-mail"></use></svg>
+            <span>5. PurelyMail Catch-All</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-maintenance" onclick="openSettingsSubtab('settings-maintenance', this)">
+            <svg width="15" height="15"><use href="#icon-database"></use></svg>
+            <span>6. Database portfolio.db ({{ db_table_count }} Tables) &amp; Security</span>
+        </button>
+        <button type="button" class="dh-subtab-btn" data-settings-tab="settings-whitelabel" onclick="openSettingsSubtab('settings-whitelabel', this)">
+            <svg width="15" height="15"><use href="#icon-globe"></use></svg>
+            <span>7. White Label &amp; Sovereign Lander</span>
+        </button>
+    </div>
+
+    <!-- =====================================================================
+         SUBTAB 1 : HEALTH, LATENCY TEST AND UNIT SYNC OF THE APIS
+         ===================================================================== -->
+    <div id="settings-apis" class="dh-settings-pane">
+        <div class="dh-card">
+            <div class="dh-card-header">
+                <div>
+                    <div class="dh-card-title">
+                        <span>Control Matrix: Network Diagnostic &amp; portfolio.db Sync</span>
+                        <span class="dh-badge dh-badge-listed" id="settings-api-online-counter">Checking...</span>
+                    </div>
+                    <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:3px;">
+                        5 organized sections: <strong>Domain Registrars</strong> · <strong>Marketplaces &amp; Sales Networks</strong> · <strong>DNS, Catch-All Email &amp; Alerts</strong> · <strong>AI Models &amp; Decision Engine</strong> · <strong>World News APIs</strong>. "Test" measures real latency without altering the database; "Sync" imports and updates the data in portfolio.db.
+                    </p>
+                    <div style="margin-top:8px; padding:8px 12px; background:var(--dh-emerald-50); border:1px solid var(--dh-emerald-200); border-radius:8px; font-size:12px; color:var(--dh-emerald-800);">
+                        <strong>ℹ Hybrid Configuration:</strong> API keys can be set via <code>.env</code> OR from each card's <strong>Configure</strong> button (encrypted storage in portfolio.db). Existing keys (from <code>.env</code> or the UI) are <strong>always masked</strong> as <code>••••last4</code> — never shown in clear. Saving from the UI <strong>auto-syncs to the local <code>.env</code></strong> when the file exists and is writable (uncheck in the modal to disable; VPS without <code>.env</code> = DB-only, no error).
+                    </div>
+                </div>
+                <div class="dh-toolbar-controls">
+                    <span style="font-size:12px; color:var(--dh-text-muted);" id="settings-detected-server-ip">Server IP: detecting...</span>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="probeAll16ApisLive()">
+                        <svg width="13" height="13"><use href="#icon-shield"></use></svg>
+                        <span>Test All Connections (Ping)</span>
+                    </button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="triggerGlobalPortfolioSync()">
+                        <svg width="13" height="13"><use href="#icon-refresh"></use></svg>
+                        <span>Master Sync (Update DB)</span>
+                    </button>
+                </div>
+            </div>
+            <div style="padding:20px;">
+                <!-- VPS/CapRover security posture banner (driven by /api/settings/overview -> security_posture) -->
+                <div id="settings-security-posture-banner" style="display:none; margin-bottom:14px;"></div>
+                <!-- Quick search across the connector cards (name / env var) -->
+                <div style="margin-bottom:14px; max-width:380px;">
+                    <input type="search" id="settings-connector-search" oninput="filterConnectorCards(this.value)" placeholder="Search connectors (name or env var)..." class="dh-input" aria-label="Search API connectors" style="width:100%;">
+                </div>
+                <div id="settings-api-cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:14px;">
+                    <!-- Populated dynamically by domainhub-settings.js with a double button [Test] and [Sync] -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         SUBTAB 2 : NS LOCKING & RECORD ROUTING ON ACTIVE NS
+         ===================================================================== -->
+    <div id="settings-nslock" class="dh-settings-pane" style="display:none;">
+        <div class="dh-card">
+            <div class="dh-card-header">
+                <div>
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-rose-600);"><use href="#icon-lock"></use></svg>
+                        <span>Dynamic Control of Nameserver &amp; DNS Record Locking (portfolio.db)</span>
+                    </div>
+                    <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-top:4px;">
+                        For each domain, choose whether its nameservers must stay locked while still allowing DNS records (TXT, A, CNAME, MX) to be added directly to its active nameservers (Cloudflare API or Registrar DNS API).
+                    </p>
+                </div>
+                <div class="dh-toolbar-controls">
+                    <input type="search" id="settings-nslock-search" oninput="renderSettingsNsLockTable()" placeholder="Search domain..." aria-label="Search domains by name" class="dh-input" style="width:190px;">
+                    <select id="settings-nslock-filter" aria-label="Filter domains by lock state" class="dh-select" onchange="renderSettingsNsLockTable()">
+                        <option value="all">All domains (portfolio.db)</option>
+                        <option value="locked">Locked NS only (ns_locked = 1)</option>
+                        <option value="cloudflare">Detected Cloudflare NS only</option>
+                        <option value="unlocked">Unlocked NS only</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="dh-table-wrap dh-nslock-wrap">
+                <table class="dh-table">
+                    <thead>
+                        <tr>
+                            <th>Domain</th>
+                            <th>Registrar</th>
+                            <th>Current Nameservers (portfolio.db)</th>
+                            <th>Active DNS API Route</th>
+                            <th>Nameserver Policy</th>
+                            <th>Record Writing (A/CNAME/MX)</th>
+                            <th style="text-align:right;">Quick Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="settings-nslock-tbody">
+                        <tr>
+                            <td colspan="7" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading from portfolio.db...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+           SUBTAB 3 : TXT & OWNERSHIP CENTER
+           ===================================================================== -->
+    <div id="settings-dns" class="dh-settings-pane" style="display:none;">
+        <div class="dh-grid-2" style="gap:18px; margin-bottom:20px;">
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-emerald-600);"><use href="#icon-shield"></use></svg>
+                        <span>6 Marketplace Verification TXT Tokens (UI &amp; .env)</span>
+                    </div>
+                    <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:4px;">
+                        Configure ownership TXT records directly from the UI. Values are stored encrypted in portfolio.db and optionally synced to .env.
+                    </p>
+                </div>
+                <div style="padding:18px;">
+                    <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="saveAllMarketplaceTxts()">Save All TXT Tokens</button>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--dh-text-secondary);">
+                            <input type="checkbox" id="txt-sync-env-cb"> Also sync to .env
+                        </label>
+                    </div>
+                    <div class="dh-table-wrap dh-txt-wrap">
+                        <table class="dh-table" id="settings-txt-env-table">
+                            <thead>
+                                <tr>
+                                    <th>Marketplace</th>
+                                    <th>Host</th>
+                                    <th>TXT Value</th>
+                                    <th>Source</th>
+                                    <th style="text-align:right;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="settings-txt-env-tbody">
+                                <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--dh-text-muted);">Loading TXT records...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-blue-600);"><use href="#icon-document"></use></svg>
+                        <span>Custom TXT Records</span>
+                    </div>
+                    <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:4px;">
+                        Add custom (host, value) TXT pairs. Max 20 entries, each value &lt;= 512 characters.
+                    </p>
+                </div>
+                <div style="padding:18px;">
+                    <div id="txt-custom-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+                        <div style="padding:10px; background:var(--dh-bg-subtle); border:1px dashed var(--dh-border); border-radius:8px; font-size:12px; color:var(--dh-text-muted); text-align:center;">No custom TXT records yet. Click "Add Row" to create one.</div>
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="addCustomTxtRow()">
+                            <svg width="12" height="12"><use href="#icon-plus"></use></svg> Add Row
+                        </button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="saveCustomTxts()">Save Custom TXTs</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="dh-grid-2" style="gap:18px; margin-bottom:20px;">
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-orange-600);"><use href="#icon-send"></use></svg>
+                        <span>Batch TXT Sync &amp; Ownership Push (max 50 domains)</span>
+                    </div>
+                    <p style="font-size:12px; color:var(--dh-text-secondary); margin-top:4px;">
+                        Pushes TXT records onto active Nameservers (Cloudflare API or Registrar API) <strong>without ever changing Nameservers</strong>.
+                    </p>
+                </div>
+                <div style="padding:18px;">
+                    <div style="margin-bottom:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="loadActiveDomainsIntoTxtBatch()">Load Active Domains (up to 50)</button>
+                        <span class="dh-badge dh-badge-pending" id="txt-batch-count">0 domains</span>
+                    </div>
+                    <textarea id="txt-batch-domains" aria-label="Batch domain list, one domain per line" oninput="updateTxtBatchCounter()" placeholder="Paste domain names (one per line) or click 'Load Active Domains'" style="width:100%; min-height:100px; resize:vertical; padding:10px; border:1px solid var(--dh-border); border-radius:8px; font-size:13px; font-family:monospace; margin-bottom:12px;"></textarea>
+
+                    <div style="margin-bottom:12px;">
+                        <span style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:6px;">Marketplaces</span>
+                        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="afternic" checked> Afternic</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="sedo" checked> Sedo</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="atom"> Atom</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="spaceship"> Spaceship</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="dynadot"> Dynadot</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer;"><input type="checkbox" class="txt-batch-mp-cb" value="unstoppable"> Unstoppable</label>
+                            <label style="display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; margin-left:8px;"><input type="checkbox" id="txt-include-custom-cb"> Include Custom TXTs</label>
+                        </div>
+                    </div>
+
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="runTxtBatchPush(true)">Preview Routing (Dry Run)</button>
+                        <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="runTxtBatchPush(false)">Sync / Push TXT Now</button>
+                    </div>
+
+                    <div id="txt-batch-results" style="margin-top:16px;"></div>
+                </div>
+            </div>
+
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-purple-600);"><use href="#icon-shield"></use></svg>
+                        <span>Sales Lander DNS Variables (.env &amp; dns_presets)</span>
+                    </div>
+                </div>
+                <div style="padding:18px;">
+                    <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                        <code>A_RECORD_*</code>, <code>CNAME_*</code> records and the templates from the <code>dns_presets</code> table, used when activating an HTTPS Sales Page without changing the nameservers.
+                    </p>
+                    <div id="settings-dns-presets-list" style="display:flex; flex-direction:column; gap:10px;">
+                        <!-- Populated dynamically from dns_presets (portfolio.db) -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- =====================================================================
+          SUBTAB 4 : CALIBRATION & FINANCIAL SETTINGS (APP_SETTINGS)
+          ===================================================================== -->
+    <div id="settings-pricing" class="dh-settings-pane" style="display:none;">
+        <div class="dh-card">
+            <div class="dh-card-header">
+                <div class="dh-card-title">Default Financial Settings (app_settings &amp; .env)</div>
+                <button type="button" class="dh-btn dh-btn-dark" onclick="saveInvestorPricingDefaults()">Save to app_settings</button>
+            </div>
+            <div style="padding:20px;">
+                <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:16px;">
+                    These values serve as defaults when adding new domains or during financial calibration. They are stored in the <code>app_settings</code> table of <code>portfolio.db</code> (with a fallback to <code>.env</code>).
+                </p>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:16px; margin-bottom:20px;">
+                    <div>
+                        <label for="set-sellerhub-min-floor" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">SellerHub Min Offer Floor ($)</label>
+                        <input type="number" id="set-sellerhub-min-floor" aria-label="SellerHub minimum offer floor in US dollars" class="dh-input" style="width:100%;" min="1" step="10">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Variable: SELLERHUB_MIN_OFFER_USD</small>
+                    </div>
+                    <div>
+                        <label for="set-default-min-offer" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Default Min Offer ($)</label>
+                        <input type="number" id="set-default-min-offer" aria-label="Default minimum offer in US dollars" class="dh-input" style="width:100%;" min="1" step="10">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Variable: DEFAULT_MIN_OFFER_USD</small>
+                    </div>
+                    <div>
+                        <label for="set-default-floor" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Default Floor Price ($)</label>
+                        <input type="number" id="set-default-floor" aria-label="Default floor price in US dollars" class="dh-input" style="width:100%;" min="1" step="10">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Variable: DEFAULT_FLOOR_PRICE_USD</small>
+                    </div>
+                    <div>
+                        <label for="set-default-bin" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Default Buy Now (BIN) ($)</label>
+                        <input type="number" id="set-default-bin" aria-label="Default Buy Now price in US dollars" class="dh-input" style="width:100%;" min="1" step="10">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Variable: DEFAULT_BUY_NOW_USD</small>
+                    </div>
+                    <div>
+                        <label for="set-default-target" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Default Target Price ($)</label>
+                        <input type="number" id="set-default-target" aria-label="Default target price in US dollars" class="dh-input" style="width:100%;" min="1" step="10">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Variable: DEFAULT_TARGET_PRICE_USD</small>
+                    </div>
+                </div>
+
+                <div style="border-top:1px solid var(--dh-border); padding-top:16px;">
+                    <h4 style="font-size:13.5px; font-weight:700; margin-bottom:8px;">Unit Conversions Applied Automatically by the CRM</h4>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; font-size:12px; color:var(--dh-text-secondary);">
+                        <div style="padding:10px 12px; background:var(--dh-bg-subtle); border-radius:8px; border:1px solid var(--dh-border);">
+                            <strong>Afternic v3 :</strong> USD microunits (<code>1 $ = 1,000,000</code>) + atomic adjustment if <code>floorPrice &gt; buynowPrice</code>.
+                        </div>
+                        <div style="padding:10px 12px; background:var(--dh-bg-subtle); border-radius:8px; border:1px solid var(--dh-border);">
+                            <strong>Dynadot v2 HMAC :</strong> USD cents (<code>x100</code>, e.g. 799 $ = <code>79900</code>).
+                        </div>
+                        <div style="padding:10px 12px; background:var(--dh-bg-subtle); border-radius:8px; border:1px solid var(--dh-border);">
+                            <strong>Spaceship SellerHub :</strong> JSON object <code>{"amount": "X.XX", "currency": "USD"}</code>, no flags in PATCH.
+                        </div>
+                        <div style="padding:10px 12px; background:var(--dh-bg-subtle); border-radius:8px; border:1px solid var(--dh-border);">
+                            <strong>Sedo &amp; Atom :</strong> Whole USD dollars (with <code>SEDO_PARTNER_ID</code> read from <code>.env</code>).
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RENEWAL COST COMPARATOR & ARBITRATION BY TLD -->
+                <div style="border-top:1px solid var(--dh-border); padding-top:18px; margin-top:18px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                        <div>
+                            <h4 style="font-size:14px; font-weight:700;">Renewal Cost Arbitrage by TLD (portfolio.db vs Registrar APIs)</h4>
+                            <p style="font-size:12px; color:var(--dh-text-secondary);">Compares your current costs in <code>portfolio.db</code> with the official registrar rate cards to identify profitable transfers.</p>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span class="dh-badge dh-badge-listed" id="settings-arbitrage-savings-badge">Calculating...</span>
+                            <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="loadRenewalArbitrageTable({refresh:true})">Refresh Rates</button>
+                        </div>
+                    </div>
+                    <!-- Per-registrar diagnostics (WHY a TLD has no live offers) -->
+                    <div id="settings-arbitrage-diagnostics" style="display:none; margin-bottom:12px;"></div>
+                    <div class="dh-table-wrap">
+                        <table class="dh-table">
+                            <thead>
+                                <tr>
+                                    <th>TLD</th>
+                                    <th>Portfolio Volume</th>
+                                    <th>Current Average Cost</th>
+                                    <th>Best Registrar</th>
+                                    <th>Compared Rates (Renewal/year)</th>
+                                    <th style="text-align:right;">Annual Savings</th>
+                                </tr>
+                            </thead>
+                            <tbody id="settings-renewal-arbitrage-tbody">
+                                <tr>
+                                    <td colspan="6" style="text-align:center; padding:18px; color:var(--dh-text-muted);">Click "Refresh Rates" to compare the registrars.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         SUBTAB 5 : PURELYMAIL CATCH-ALL & EMAIL ROUTING
+         ===================================================================== -->
+    <div id="settings-purelymail" class="dh-settings-pane" style="display:none;">
+        <div class="dh-card">
+            <div class="dh-card-header">
+                <div class="dh-card-title">
+                    <svg width="17" height="17" style="color:var(--dh-blue-600);"><use href="#icon-mail"></use></svg>
+                    <span>PurelyMail Catch-All Configuration (.env &amp; purelymail_sync)</span>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="switchCrmView('view-inbox')">Open Catch-All Inbox</button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="openMailTransportSettings()">Mail Transport Settings</button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="syncAllCatchallToPurelymailInbox()">Unify Catch-All to PurelyMail Inbox</button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="recheckAllPendingPurelymail()">Recheck Pending Domains</button>
+                </div>
+            </div>
+            <div style="padding:20px;">
+                <!-- Active mail transport banner (PurelyMail vs Custom SMTP/IMAP) -->
+                <div id="settings-mail-transport-banner" style="display:none; margin-bottom:16px;"></div>
+                <div id="settings-purelymail-summary" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:18px;">
+                    <div style="padding:12px 14px; background:var(--dh-bg-subtle); border:1px solid var(--dh-border); border-radius:10px;">
+                        <div style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">Target Email Variable</div>
+                        <div style="font-size:13.5px; font-weight:700; margin-top:2px;" id="pm-cfg-target">PURELYMAIL_TARGET_EMAIL (.env)</div>
+                    </div>
+                    <div style="padding:12px 14px; background:var(--dh-bg-subtle); border:1px solid var(--dh-border); border-radius:10px;">
+                        <div style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">MX Server</div>
+                        <div style="font-size:13.5px; font-weight:700; margin-top:2px;" id="pm-cfg-mx">PURELYMAIL_MX_SERVER</div>
+                    </div>
+                    <div style="padding:12px 14px; background:var(--dh-bg-subtle); border:1px solid var(--dh-border); border-radius:10px;">
+                        <div style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">DKIM (3 CNAME) &amp; DMARC</div>
+                        <div style="font-size:13.5px; font-weight:700; margin-top:2px;" id="pm-cfg-dkim">Active (PURELYMAIL_PUSH_DKIM_DMARC)</div>
+                    </div>
+                    <div style="padding:12px 14px; background:var(--dh-bg-subtle); border:1px solid var(--dh-border); border-radius:10px;">
+                        <div style="font-size:11px; color:var(--dh-text-muted); font-weight:600;">PurelyMail Account Balance</div>
+                        <div style="font-size:13.5px; font-weight:700; margin-top:2px; color:var(--dh-emerald-600);" id="pm-cfg-credit">Active (API v0)</div>
+                    </div>
+                </div>
+
+                <h4 style="font-size:13.5px; font-weight:700; margin-bottom:10px;">Domains with Catch-All Pending in portfolio.db</h4>
+                <div id="settings-purelymail-pending-list" style="font-size:13px; color:var(--dh-text-secondary);">
+                    Checking portfolio.db...
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         SUBTAB 6 : 34-TABLE PORTFOLIO.DB INSPECTOR, TELEGRAM & BACKUP
+         ===================================================================== -->
+    <div id="settings-maintenance" class="dh-settings-pane" style="display:none;">
+        <div class="dh-grid-2-wide" style="gap:18px;">
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-emerald-600);"><use href="#icon-database"></use></svg>
+                        <span id="settings-db-tables-title">Live State of the {{ db_table_count }} SQLite Tables (portfolio.db)</span>
+                    </div>
+                    <span class="dh-badge dh-badge-listed">Single Source of Truth</span>
+                </div>
+                <div class="dh-table-wrap" style="max-height:420px; overflow-y:auto;">
+                    <table class="dh-table">
+                        <thead>
+                            <tr>
+                                <th>SQLite Table</th>
+                                <th>Role in the CRM</th>
+                                <th style="text-align:right;">Rows</th>
+                            </tr>
+                        </thead>
+                        <tbody id="settings-db-tables-tbody">
+                            <!-- Populated dynamically from /api/settings/overview -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">Local / VPS Backup &amp; Telegram Alerts</div>
+                </div>
+                <div style="padding:20px; display:flex; flex-direction:column; gap:16px;">
+                    <div style="padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">1. portfolio.db Backup (Safe / Full)</div>
+                        <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                            Consistent Online-Backup-API snapshot of <code>portfolio.db</code> (Local or <code>/data</code> on your VPS). The <strong>Safe</strong> copy strips <code>secret_key</code>, the admin password hash, the PurelyMail app password and redacts every encrypted <code>cfg:*</code> value — safe to share. The <strong>Full</strong> snapshot keeps the encrypted secrets for disaster recovery.
+                        </p>
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            <a href="/api/settings/backup-db?mode=safe" class="dh-btn dh-btn-dark" style="width:100%;" title="No secret_key, no admin hash, no encrypted cfg: values">
+                                <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                                <span>Download Safe Backup (No Secrets)</span>
+                            </a>
+                            <a href="/api/settings/backup-db?mode=full" class="dh-btn dh-btn-outline" style="width:100%;" title="Complete encrypted snapshot for restoration">
+                                <svg width="14" height="14"><use href="#icon-download"></use></svg>
+                                <span>Download Full Encrypted Snapshot</span>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div style="padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">2. Telegram Alert Test (.env)</div>
+                        <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                            Sends a verification message to <code>TELEGRAM_CHAT_ID</code> via <code>TELEGRAM_BOT_TOKEN</code>.
+                        </p>
+                        <button type="button" class="dh-btn dh-btn-outline" style="width:100%;" onclick="sendTestTelegramAlert()">
+                            <svg width="14" height="14"><use href="#icon-send"></use></svg>
+                            <span>Send a Telegram Ping</span>
+                        </button>
+                    </div>
+
+                    <div style="padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:14px; font-weight:700; margin-bottom:4px;">3. Live Server Terminal (app.py logs)</div>
+                        <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                            Opens the Live Server Terminal console (stdout / stderr / HTTP / Crons) with the masked in-memory ring buffer and the rotating logs/crm_app.log.
+                        </p>
+                        <button type="button" class="dh-btn dh-btn-outline" style="width:100%;" onclick="switchCrmView('view-analytics'); if(typeof window.loadTerminalLogs==='function'){window.loadTerminalLogs();}">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                            <span>Open Live Server Terminal (app.py logs)</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- BATCH-DB-RESTORE (2026-11-27): two-stage upload/restore of
+                 portfolio.db (full replacement, never a merge) + restore
+                 history + server-side backup management. Card 3. -->
+            <div class="dh-card" style="margin-bottom:0;">
+                <div class="dh-card-header">
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-red-600);"><use href="#icon-database"></use></svg>
+                        <span>Database Restore &mdash; Full Replacement of portfolio.db</span>
+                    </div>
+                    <span class="dh-badge" id="restore-target-badge" style="background:var(--dh-bg-subtle); color:var(--dh-text-secondary);" title="This server is the restore target">Restore target: &hellip;</span>
+                </div>
+                <div style="padding:20px; display:flex; flex-direction:column; gap:14px;">
+                    <div style="font-size:12px; color:var(--dh-text-secondary);" id="restore-target-info">
+                        Restore target: this server (the indicator above shows its data directory).
+                    </div>
+
+                    <!-- Hard warning: this is a REPLACEMENT, never a merge -->
+                    <div style="display:flex; gap:10px; align-items:flex-start; padding:12px 14px; border:1px solid #f59e0b; border-radius:10px; background:#fffbeb;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; margin-top:1px;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        <div style="font-size:12.5px; color:#92400e;">
+                            <strong>Full replacement &mdash; never a merge.</strong> The running <code>portfolio.db</code> is atomically replaced by the uploaded file: any row missing from the upload is lost. A <strong>validated pre-restore backup</strong> of the current database is created automatically before the swap (kept in <code>db_backups/</code>, never deleted automatically). Encrypted credentials are checked for key compatibility before the swap; if they cannot be re-encrypted, the restore is blocked.
+                        </div>
+                    </div>
+
+                    <!-- HARDENING (task 7): server-side availability gate.
+                         The banner is a DISPLAY of the server decision
+                         (restore_target.restore_enabled) - the server
+                         refuses upload/confirm with 503 regardless.
+                         History & server backups stay available. -->
+                    <div id="restore-disabled-banner" style="display:none; padding:12px 14px; border:1px solid #ef4444; border-radius:10px; background:#fef2f2;">
+                        <div style="font-size:12.5px; color:#991b1b;">
+                            <strong>Restore execution is disabled on this server.</strong>
+                            Upload and confirmation are refused server-side (HTTP 503): <span id="restore-disabled-reason"></span>
+                            The restore history and the server backups below remain available.
+                        </div>
+                    </div>
+
+                    <!-- CON-F12 (BATCH-2): incomplete restore journal / maintenance
+                          gate detection. Shown when GET /api/settings/restore-status
+                          reports journal.incomplete or maintenance.reason
+                          'restore_incomplete'. The two buttons call
+                          POST /api/settings/restore-reconcile (verify_and_finish /
+                          rollback_to_backup) - see window.restoreDbReconcile. -->
+                    <div id="restore-incomplete-banner" style="display:none; padding:12px 14px; border:1px solid #ef4444; border-radius:10px; background:#fef2f2;">
+                        <div style="font-size:12.5px; color:#991b1b;">
+                            <strong>INCOMPLETE RESTORE DETECTED.</strong>
+                            <span id="restore-incomplete-detail"></span>
+                            Mutations are blocked until the restore journal is reconciled.
+                        </div>
+                        <div style="display:flex; gap:8px; margin-top:10px;">
+                            <button type="button" class="dh-btn dh-btn-dark dh-btn-sm" onclick="window.restoreDbReconcile('verify_and_finish')">
+                                <svg width="13" height="13"><use href="#icon-shield"></use></svg>
+                                <span>Verify &amp; Finish</span>
+                            </button>
+                            <button type="button" class="dh-btn dh-btn-outline dh-btn-sm" onclick="window.restoreDbReconcile('rollback_to_backup')">
+                                <svg width="13" height="13"><use href="#icon-refresh"></use></svg>
+                                <span>Rollback to Backup</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Stage 1: drop zone -->
+                    <div id="restore-dropzone" style="border:2px dashed var(--dh-border); border-radius:12px; padding:22px 16px; text-align:center; cursor:pointer; transition:border-color .15s, background .15s;"
+                         onclick="document.getElementById('restore-file-input').click()">
+                        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--dh-text-muted)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        <div style="font-size:13px; font-weight:600;">Drop your database backup here &mdash; or click to browse</div>
+                        <div style="font-size:12px; color:var(--dh-text-muted); margin-top:3px;">.db / .sqlite / .sqlite3 &middot; validated read-only before any restore token is issued</div>
+                        <input type="file" id="restore-file-input" aria-label="Restore database backup file" accept=".db,.sqlite,.sqlite3" style="display:none;">
+                    </div>
+
+                    <!-- Upload progress -->
+                    <div id="restore-upload-progress" style="display:none;">
+                        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--dh-text-secondary); margin-bottom:4px;">
+                            <span id="restore-upload-label">Uploading&hellip;</span>
+                            <span id="restore-upload-pct">0%</span>
+                        </div>
+                        <div style="height:8px; border-radius:4px; background:var(--dh-bg-subtle); overflow:hidden;">
+                            <div id="restore-upload-bar" style="height:100%; width:0%; border-radius:4px; background:var(--dh-blue-600); transition:width .15s;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Stage 1 result: preview (real counts from the file only) -->
+                    <div id="restore-preview" style="display:none; padding:14px; border:1px solid var(--dh-border); border-radius:10px; background:var(--dh-bg-subtle);">
+                        <div style="font-size:14px; font-weight:700; margin-bottom:8px;">Preview of the uploaded file (read-only validation)</div>
+                        <table class="dh-table" style="margin-bottom:0;">
+                            <tbody id="restore-preview-tbody"></tbody>
+                        </table>
+                        <div id="restore-secret-compat" style="margin-top:10px; font-size:12.5px;"></div>
+                        <div style="display:flex; gap:8px; margin-top:12px;">
+                            <button type="button" class="dh-btn dh-btn-outline dh-btn-sm" onclick="window.restoreDbReset()">
+                                <svg width="13" height="13"><use href="#icon-refresh"></use></svg>
+                                <span>Choose another file</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Stage 2: typed confirmation -->
+                    <div id="restore-confirm" style="display:none; padding:14px; border:1px solid #f59e0b; border-radius:10px; background:#fffbeb;">
+                        <div style="font-size:13px; font-weight:700; color:#92400e; margin-bottom:6px;">Final confirmation &mdash; type the phrase exactly</div>
+                        <div id="restore-reencrypt-note" style="display:none; font-size:12.5px; color:#92400e; margin-bottom:8px;">
+                            The encrypted credentials in this file use a different key. Checking the option below re-encrypts them with <strong>this server&rsquo;s key</strong> before the swap (explicit opt-in).
+                        </div>
+                        <label id="restore-reencrypt-label" style="display:none; font-size:12.5px; color:#92400e; margin-bottom:8px; cursor:pointer;">
+                            <input type="checkbox" id="restore-reencrypt-chk" style="margin-right:6px;"> Re-encrypt the vault with this server&rsquo;s key
+                        </label>
+                        <div style="display:flex; gap:8px;">
+                            <input type="text" id="restore-phrase-input" class="dh-input" style="flex:1;" placeholder='Type: RESTORE DATABASE' autocomplete="off" spellcheck="false" aria-label="Confirmation phrase">
+                            <button type="button" class="dh-btn dh-btn-dark" id="restore-confirm-btn" onclick="window.restoreDbConfirm()">
+                                <svg width="13" height="13"><use href="#icon-shield"></use></svg>
+                                <span>Confirm Restore</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Running / success / error states -->
+                    <div id="restore-busy" style="display:none; padding:12px 14px; border-radius:10px; border:1px solid var(--dh-border); background:var(--dh-bg-subtle); font-size:12.5px; color:var(--dh-text-secondary);">
+                        &hellip;
+                    </div>
+                    <div id="restore-result" style="display:none;"></div>
+
+                    <!-- History + server-side backups -->
+                    <div style="border-top:1px solid var(--dh-border); padding-top:14px; display:flex; flex-direction:column; gap:10px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <div style="font-size:14px; font-weight:700;">Restore History &amp; Server Backups</div>
+                            <div style="display:flex; gap:8px;">
+                                <button type="button" class="dh-btn dh-btn-outline dh-btn-sm" onclick="window.restoreDbCreateBackup(this)" title="Validated Online-Backup snapshot of the current portfolio.db">
+                                    <svg width="13" height="13"><use href="#icon-plus"></use></svg>
+                                    <span>Create Snapshot</span>
+                                </button>
+                                <button type="button" class="dh-btn dh-btn-outline dh-btn-sm" onclick="window.loadRestorePanel()" title="Reload history and backups">
+                                    <svg width="13" height="13"><use href="#icon-refresh"></use></svg>
+                                    <span>Refresh</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div id="restore-history-list" style="font-size:12.5px; color:var(--dh-text-secondary);">Loading&hellip;</div>
+                        <div id="restore-backups-list" style="font-size:12.5px; color:var(--dh-text-secondary);">Loading&hellip;</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+<!-- =====================================================================
+     SUBTAB 7 : WHITE LABEL & SOVEREIGN LANDER (Phase 7 - brand theme + VPS lander)
+     ===================================================================== -->
+    <div id="settings-whitelabel" class="dh-settings-pane" style="display:none;">
+        <div class="dh-card">
+            <div class="dh-card-header">
+                <div>
+                    <div class="dh-card-title">
+                        <svg width="17" height="17" style="color:var(--dh-blue-600);"><use href="#icon-globe"></use></svg>
+                        <span>White-Label Branding &amp; Sovereign Sales Pages (VPS Redirect Engine)</span>
+                    </div>
+                    <p style="font-size:12.5px; color:var(--dh-text-secondary); margin-top:4px;">
+                        This is the identity applied to sovereign lander pages (200 HTML) served by the VPS Redirect Engine, as well as to the white-label storefront. Offers submitted from these pages are automatically registered in the Deal Desk (Leads, source &ldquo;lander&rdquo;).
+                    </p>
+                </div>
+                <div class="dh-toolbar-controls">
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-outline" onclick="window.openLanderStorefrontPreview()">
+                        <svg width="13" height="13"><use href="#icon-eye"></use></svg>
+                        <span>Preview Storefront</span>
+                    </button>
+                    <button type="button" class="dh-btn dh-btn-sm dh-btn-dark" onclick="saveWhiteLabelSettings()">
+                        <span>Save Branding</span>
+                    </button>
+                </div>
+            </div>
+            <div style="padding:20px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
+                    <div>
+                        <label for="wl-brand-name" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Market / Brand Name</label>
+                        <input type="text" id="wl-brand-name" aria-label="White label brand name" class="dh-input" style="width:100%;" maxlength="60" placeholder="My Domain Store">
+                    </div>
+                    <div>
+                        <label for="wl-tagline" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Tagline / Bio</label>
+                        <input type="text" id="wl-tagline" aria-label="White label tagline" class="dh-input" style="width:100%;" maxlength="200" placeholder="Premium domains, ready to transfer.">
+                    </div>
+                    <div>
+                        <label for="wl-logo-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Logo URL</label>
+                        <input type="url" id="wl-logo-url" aria-label="Logo URL" class="dh-input" style="width:100%;" maxlength="500" placeholder="https://.../logo.png">
+                    </div>
+                    <div>
+                        <label for="wl-favicon-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Favicon URL</label>
+                        <input type="url" id="wl-favicon-url" aria-label="Favicon URL" class="dh-input" style="width:100%;" maxlength="500" placeholder="https://.../favicon.ico">
+                    </div>
+                    <div>
+                        <label for="wl-accent-color" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Accent Color</label>
+                        <div style="display:flex; gap:8px; align-items:center;">
+                            <input type="color" id="wl-accent-color" aria-label="Accent color picker" style="width:46px; height:34px; padding:2px; border:1px solid var(--dh-border); border-radius:8px; background:var(--dh-bg-subtle); cursor:pointer;">
+                            <input type="text" id="wl-accent-color-hex" aria-label="Accent color hex value" class="dh-input" style="flex:1; min-width:0;" maxlength="7" placeholder="#10b981">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="wl-storefront-domain" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Storefront Domain (custom host)</label>
+                        <input type="text" id="wl-storefront-domain" aria-label="Storefront domain" class="dh-input" style="width:100%;" maxlength="190" placeholder="shop.myname.com">
+                        <small style="font-size:11px; color:var(--dh-text-muted);">Lower case hostname served by the engine (A record to the VPS).</small>
+                    </div>
+                    <div>
+                        <label for="wl-vps-ip" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">VPS Redirect Engine Public IPv4</label>
+                        <input type="text" id="wl-vps-ip" aria-label="VPS Redirect Engine public IPv4 address" class="dh-input" style="width:100%;" maxlength="45" placeholder="e.g. 93.184.216.34">
+                        <small id="wl-vps-ip-hint" style="font-size:11px; color:var(--dh-text-muted);">Public IPv4 for automatic A (@ + www) DNS push on Sovereign Lander activation (or set REDIRECT_ENGINE_PUBLIC_IP).</small>
+                    </div>
+                    <div>
+                        <label for="wl-tracker-provider" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Analytics Tracker</label>
+                        <div style="display:flex; gap:8px;">
+                            <select id="wl-tracker-provider" aria-label="Tracker provider" class="dh-select" style="width:110px; flex:none;">
+                                <option value="">None</option>
+                                <option value="clarity">Clarity</option>
+                                <option value="ga4">GA4</option>
+                            </select>
+                            <input type="text" id="wl-tracker-id" aria-label="Tracker ID" class="dh-input" style="flex:1; min-width:0;" maxlength="100" placeholder="Project / Measurement ID">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="wl-footer" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Footer Text</label>
+                        <input type="text" id="wl-footer" aria-label="Footer text" class="dh-input" style="width:100%;" maxlength="200" placeholder="Contact: sales@myname.com">
+                    </div>
+                    <div style="display:flex; align-items:flex-end; padding-bottom:8px;">
+                        <label style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--dh-text-secondary); cursor:pointer;">
+                            <input type="checkbox" id="wl-show-price"> Show Buy Now price on lander pages
+                        </label>
+                    </div>
+                </div>
+
+                <div style="border-top:1px solid var(--dh-border); padding-top:16px; margin-top:20px;">
+                    <h4 style="font-size:13.5px; font-weight:700; margin-bottom:6px;">Sovereign Lander Domains</h4>
+                    <p style="font-size:12px; color:var(--dh-text-secondary); margin-bottom:12px;">
+                        Enable per-domain mode from the <strong>Actions modal &rarr; tab 3 &ldquo;Sales Lander HTTPS&rdquo;</strong> &rarr; <em>Sovereign Lander (VPS White-Label)</em>. The apex (+ www) must point to the VPS (A record, port 80). Cloudflare sites must be switched to DNS-only (proxy off).
+                    </p>
+                    <div id="wl-sovereign-list" style="display:flex; flex-wrap:wrap;">
+                        <span style="font-size:12px; color:var(--dh-text-muted);">Loading from portfolio.db...</span>
+                    </div>
+                    <div id="wl-save-status" style="margin-top:10px; font-size:12px;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+<!-- =====================================================================
+     MODAL : CONNECTOR CONFIGURATION (Hybrid .env + UI)
+     ===================================================================== -->
+<div id="modal-configure-connector" class="dh-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-connector-title" onclick="window.closeConnectorConfigModal()">
+    <div class="dh-modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+        <div class="dh-modal-header">
+            <h3 id="modal-connector-title" style="margin:0; font-size:16px; font-weight:700;">Configure Connector</h3>
+            <button type="button" class="dh-row-btn" onclick="window.closeConnectorConfigModal()" aria-label="Close">X</button>
+        </div>
+        <div class="dh-modal-body" style="max-height:60vh; overflow-y:auto;">
+            <p style="font-size:12px; color:var(--dh-text-secondary); margin-bottom:16px;" id="modal-connector-desc"></p>
+            <div id="cfg-connector-fields" style="display:flex; flex-direction:column; gap:12px;"></div>
+            <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--dh-border);">
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dh-text-secondary); cursor:pointer;">
+                    <input type="checkbox" id="cfg-sync-env-cb"> Auto-sync changes to local .env file
+                </label>
+                <small id="cfg-sync-env-note" style="font-size:11px; color:var(--dh-text-muted); display:block; margin-top:4px;"></small>
+            </div>
+            <div id="cfg-save-status" style="margin-top:12px; font-size:12px;"></div>
+        </div>
+        <div class="dh-modal-footer" style="flex-wrap:wrap;">
+            <button type="button" class="dh-btn dh-btn-outline" onclick="window.closeConnectorConfigModal()">Cancel</button>
+            <button type="button" class="dh-btn dh-btn-outline" id="cfg-test-current-btn" onclick="testCurrentConnectorFromModal()">Test Current Key</button>
+            <button type="button" class="dh-btn dh-btn-dark" onclick="window.saveConnectorConfigModal(false)">Save Configuration</button>
+            <button type="button" class="dh-btn dh-btn-dark" onclick="window.saveConnectorConfigModal(true)">Save &amp; Test Connection</button>
+        </div>
+    </div>
+</div>
+
+</section>

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block content %}
+    {% include "partials/_tab_dashboard.html" %}
+    {% include "partials/_tab_marketplaces.html" %}
+    {% include "partials/_tab_wino.html" %}
+    {% include "partials/_tab_settings.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    window.INITIAL_DOMAINS = {{ (domains or []) | tojson | safe }};
+    window.INITIAL_AUDIT_LOGS = {{ (audit_logs or []) | tojson | safe }};
+    window.INITIAL_SYNC_COUNTS = {{ (sync_counts or {}) | tojson | safe }};
+    window.INITIAL_ALERTS = {{ (alerts or []) | tojson | safe }};
+</script>
+{% endblock %}

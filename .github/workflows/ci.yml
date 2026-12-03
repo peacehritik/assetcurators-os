@@ -1,0 +1,67 @@
+# ============================================================================
+# AssetCurators OS - GitHub Actions CI
+# ----------------------------------------------------------------------------
+# Deterministic regression battery: zero external calls, zero secrets.
+#   1. compileall   - every Python source must parse
+#   2. node check   - every static JS bundle must be syntactically valid
+#   3. config store - built-in self tests of the encrypted settings store
+#   4. seed_demo    - the real golden schema is regenerated in /tmp
+#   5. run_tests    - the full unittest suite on an isolated CRM_DATA_DIR
+# ============================================================================
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }} / Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 = Docker image parity (python:3.12-slim); 3.13 = newest CPython
+        python-version: ["3.12", "3.13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyyaml
+
+      - name: Compile all Python sources
+        run: python -X utf8 -m compileall -q app.py blueprints connectors services scripts tests run_tests.py
+
+      - name: Syntax-check every static JS bundle
+        run: for f in static/js/*.js; do node --check "$f"; done
+
+      - name: Verify config store self tests
+        run: python -X utf8 services/config_store.py
+
+      - name: Generate demo database (real golden schema)
+        run: python -X utf8 scripts/seed_demo.py --output /tmp/crm_ci_demo/portfolio.db --force
+
+      - name: Run full test suite (isolated)
+        run: CRM_NO_BOOT=1 CRM_TEST_MODE=1 CRM_DATA_DIR=/tmp/crm_ci_tests python -X utf8 run_tests.py
