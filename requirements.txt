@@ -15,7 +15,7 @@ Werkzeug==3.1.9
 python-dotenv==1.2.2
 
 # --- HTTP client (all registrar / marketplace connectors) ---
-requests==2.32.5
+requests==2.34.2
 
 # --- Background jobs (sync loops, DNS verification) ---
 APScheduler==3.11.3
