@@ -21,7 +21,7 @@ requests==2.32.5
 APScheduler==3.11.3
 
 # --- Timezone handling ---
-pytz==2026.5
+pytz==2026.6
 
 # --- AI: Google Gemini (assistant + WinO) ---
 google-genai==1.66.0
