@@ -24,7 +24,7 @@ APScheduler==3.11.3
 pytz==2026.6
 
 # --- AI: Google Gemini (assistant + WinO) ---
-google-genai==3.6.1
+google-genai==3.7.0
 
 # --- Production server (VPS / Docker only - local dev uses "python app.py") ---
 gunicorn==27.0.1
