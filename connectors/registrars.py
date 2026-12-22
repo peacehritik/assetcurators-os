@@ -29,6 +29,35 @@ if not os.path.isfile(os.path.join(_PROJECT_ROOT, 'portfolio.db')) \
 load_dotenv(os.path.join(_PROJECT_ROOT, '.env'))
 
 
+def _sanitize_url_secrets(text: Any) -> str:
+    """Masks sensitive query-param secrets in URLs/exceptions while leaving benign params readable."""
+    if text is None:
+        return ""
+    t = text if isinstance(text, str) else str(text)
+    if not t:
+        return t
+    t = re.sub(r'(?i)\bapikey=[^&\s"\']+', 'apikey=***', t)
+    t = re.sub(r'(?i)\bapi_key=[^&\s"\']+', 'api_key=***', t)
+    t = re.sub(r'(?i)\bapi_token=[^&\s"\']+', 'api_token=***', t)
+    if re.search(r'(?i)\bapi_token=', t):
+        t = re.sub(r'(?i)(?<![A-Za-z0-9_])user_id=[^&\s"\']+', 'user_id=***', t)
+    t = re.sub(r'(?i)\bsignkey=[^&\s"\']+', 'signkey=***', t)
+    t = re.sub(r'(?i)\bpassword=[^&\s"\']+', 'password=***', t)
+    t = re.sub(r'(?i)\bsecret=[^&\s"\']+', 'secret=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])token=[^&\s"\']+', 'token=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])key=[^&\s"\']+', 'key=***', t)
+    return t
+
+
+def _reraise_sanitized_request_error(exc: requests.exceptions.RequestException) -> None:
+    """Re-raises a requests exception preserving its class while scrubbing secret query params."""
+    sanitized = _sanitize_url_secrets(exc)
+    try:
+        raise type(exc)(sanitized) from None
+    except TypeError:
+        raise requests.exceptions.RequestException(sanitized) from None
+
+
 def is_cloudflare_nameservers(ns_list: Optional[List[str]]) -> bool:
     """Return True if any nameserver in the list belongs to Cloudflare."""
     if not ns_list:
@@ -63,6 +92,24 @@ UNSTOPPABLE_DEFAULT_NAMESERVERS: Tuple[str, ...] = (
     "ns1.unstoppabledomains.com",
     "ns2.unstoppabledomains.com",
 )
+SPACESHIP_DEFAULT_NAMESERVERS: Tuple[str, ...] = (
+    "launch1.spaceship.net",
+    "launch2.spaceship.net",
+)
+NAMECHEAP_DEFAULT_NAMESERVERS: Tuple[str, ...] = (
+    "dns1.registrar-servers.com",
+    "dns2.registrar-servers.com",
+)
+DYNADOT_DEFAULT_NAMESERVERS: Tuple[str, ...] = (
+    "ns1.dyna-ns.net",
+    "ns2.dyna-ns.net",
+)
+PORKBUN_DEFAULT_NAMESERVERS: Tuple[str, ...] = (
+    "curitiba.ns.porkbun.com",
+    "fortaleza.ns.porkbun.com",
+    "maceio.ns.porkbun.com",
+    "salvador.ns.porkbun.com",
+)
 UD_TRANSIENT_BACKOFF_SCHEDULE: Tuple[int, ...] = (4, 6, 10, 15)
 
 
@@ -74,6 +121,16 @@ def is_unstoppable_default_nameservers(ns_list: Optional[List[str]]) -> bool:
     if not cleaned:
         return False
     return all(n == "unstoppabledomains.com" or n.endswith(".unstoppabledomains.com") for n in cleaned)
+
+
+def is_dynadot_default_nameservers(ns_list: Optional[List[str]]) -> bool:
+    """Return True if ns_list is non-empty and every entry is a Dynadot default NS (dyna-ns.net)."""
+    if not ns_list:
+        return False
+    cleaned = [str(ns or "").strip().lower().rstrip(".") for ns in ns_list if str(ns or "").strip()]
+    if not cleaned:
+        return False
+    return all(n == "dyna-ns.net" or n.endswith(".dyna-ns.net") for n in cleaned)
 
 
 def is_ud_set_default_hint(err_or_msg: Any) -> bool:
@@ -144,6 +201,21 @@ class BaseRegistrarAdapter(ABC):
     def set_nameservers(self, domain_name: str, nameservers: List[str]) -> Dict[str, Any]:
         """Update domain nameservers (e.g. point to Sedo, Afternic, etc.)"""
         pass
+
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        """Reset nameservers back to registrar default DNS (manual_required when unsupported)."""
+        return {
+            "success": False,
+            "manual_required": True,
+            "provider": self.name,
+            "domain_name": domain_name,
+            "nameservers": [],
+            "console_url": self.get_deep_link(domain_name),
+            "message": (
+                f"{self.name} does not expose a default-nameserver reset API; "
+                "restore base_nameservers or reset nameservers manually in the registrar console."
+            ),
+        }
 
     @abstractmethod
     def add_dns_record(self, domain_name: str, record_type: str, host: str, value: str, ttl: int = 300) -> Dict[str, Any]:
@@ -334,6 +406,29 @@ class SpaceshipAdapter(BaseRegistrarAdapter):
             "domain_name": domain_name,
             "nameservers": nameservers,
             "message": f"Successfully updated nameservers on {self.name}"
+        }
+
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        url = f"{self.base_url}/domains/{domain_name}/nameservers"
+        resp = self._request("PUT", url, json={"provider": "basic"}, timeout=12)
+        resp.raise_for_status()
+        hosts: List[str] = []
+        try:
+            body = resp.json() if getattr(resp, "content", None) else {}
+            if isinstance(body, dict):
+                raw_hosts = body.get("hosts") or (body.get("nameservers") or {}).get("hosts") or []
+                hosts = [str(h).strip().lower() for h in raw_hosts if str(h).strip()]
+        except Exception:
+            hosts = []
+        if not hosts:
+            hosts = list(SPACESHIP_DEFAULT_NAMESERVERS)
+        return {
+            "success": True,
+            "provider": self.name,
+            "domain_name": domain_name,
+            "nameservers": hosts,
+            "mode": "basic",
+            "message": f"Successfully reset nameservers to {self.name} basic DNS",
         }
 
     def add_dns_record(self, domain_name: str, record_type: str, host: str, value: str, ttl: int = 300) -> Dict[str, Any]:
@@ -665,19 +760,28 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         return self.client_ip or "127.0.0.1"
 
     def _request_with_ip_retry(self, method: str, params: Dict[str, str], timeout: int = 20) -> requests.Response:
-        if method.upper() == "POST":
-            resp = requests.post(self.API_URL, data=params, timeout=timeout)
-        else:
-            resp = requests.get(self.API_URL, params=params, timeout=timeout)
+        def _send(payload: Dict[str, str]) -> requests.Response:
+            try:
+                if method.upper() == "POST":
+                    return requests.post(self.API_URL, data=payload, timeout=timeout)
+                return requests.get(self.API_URL, params=payload, timeout=timeout)
+            except requests.exceptions.RequestException as e:
+                _reraise_sanitized_request_error(e)
+
+        resp = _send(params)
         if "Invalid request IP" in resp.text:
             self._ip_cache = None
             fresh = dict(params)
             fresh["ClientIp"] = self._public_ip()
-            if method.upper() == "POST":
-                resp = requests.post(self.API_URL, data=fresh, timeout=timeout)
-            else:
-                resp = requests.get(self.API_URL, params=fresh, timeout=timeout)
+            resp = _send(fresh)
         return resp
+
+    @staticmethod
+    def _raise_for_status(resp: requests.Response) -> None:
+        try:
+            resp.raise_for_status()
+        except requests.exceptions.RequestException as e:
+            _reraise_sanitized_request_error(e)
 
     def _base_params(self, command: str) -> Dict[str, str]:
         return {
@@ -706,7 +810,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         params = self._base_params("namecheap.domains.getInfo")
         params["DomainName"] = domain_name
         resp = self._request_with_ip_retry("GET", params, timeout=20)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         root = self._check_xml_errors(resp.text)
         ns = "{http://api.namecheap.com/xml.response}"
 
@@ -759,7 +863,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
             params["PageSize"] = "100"
             params["Page"] = str(page)
             resp = self._request_with_ip_retry("GET", params, timeout=20)
-            resp.raise_for_status()
+            self._raise_for_status(resp)
             root = self._check_xml_errors(resp.text)
             dom_elems = root.findall(f".//{ns}Domain")
             if not dom_elems:
@@ -789,26 +893,58 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         return out
 
     def set_nameservers(self, domain_name: str, nameservers: List[str]) -> Dict[str, Any]:
+        fwd_recs = []
+        try:
+            existing = self.list_dns_records(domain_name).get("records") or []
+            fwd_recs = [
+                r for r in existing
+                if isinstance(r, dict) and str(r.get("type") or "").strip().upper() in ("URL", "URL301", "FRAME")
+            ]
+        except Exception:
+            fwd_recs = []
         sld, tld = self._split_sld_tld(domain_name)
         params = self._base_params("namecheap.domains.dns.setCustom")
         params["SLD"] = sld
         params["TLD"] = tld
         params["Nameservers"] = ",".join(nameservers)
         resp = self._request_with_ip_retry("POST", params, timeout=15)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         self._check_xml_errors(resp.text)
+        res: Dict[str, Any] = {
+            "success": True,
+            "provider": self.name,
+            "domain_name": domain_name,
+            "nameservers": nameservers,
+        }
+        if fwd_recs:
+            res["forwarding_disabled_warning"] = (
+                f"Namecheap setCustom disables {len(fwd_recs)} active URL/URL301/FRAME forwarding "
+                f"record(s) and Namecheap email forwarding on {domain_name} until BasicDNS (setDefault) is restored."
+            )
+        return res
+
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        sld, tld = self._split_sld_tld(domain_name)
+        params = self._base_params("namecheap.domains.dns.setDefault")
+        params["SLD"] = sld
+        params["TLD"] = tld
+        resp = self._request_with_ip_retry("POST", params, timeout=15)
+        self._raise_for_status(resp)
+        self._check_xml_errors(resp.text)
+        ns = list(NAMECHEAP_DEFAULT_NAMESERVERS)
         return {
             "success": True,
             "provider": self.name,
             "domain_name": domain_name,
-            "nameservers": nameservers
+            "nameservers": ns,
+            "message": "Successfully reset nameservers to Namecheap BasicDNS",
         }
 
     def list_dns_records(self, domain_name: str) -> Dict[str, Any]:
         params = self._base_params("namecheap.domains.dns.getHosts")
         params["SLD"], params["TLD"] = self._split_sld_tld(domain_name)
         resp = self._request_with_ip_retry("GET", params, timeout=15)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         root = self._check_xml_errors(resp.text)
         ns = "{http://api.namecheap.com/xml.response}"
         records = []
@@ -844,7 +980,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
             if str(r.get("type") or "").upper() == "MX":
                 params[f"MXPref{idx}"] = str(r.get("mxpref") or 10)
         resp = self._request_with_ip_retry("POST", params, timeout=18)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         self._check_xml_errors(resp.text)
 
     def add_dns_record(self, domain_name: str, record_type: str, host: str, value: str, ttl: int = 300) -> Dict[str, Any]:
@@ -996,7 +1132,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         params = self._base_params("namecheap.domains.getRegistrarLock")
         params["DomainName"] = str(domain_name).strip().lower()
         resp = self._request_with_ip_retry("GET", params, timeout=15)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         root = self._check_xml_errors(resp.text)
         ns = "{http://api.namecheap.com/xml.response}"
         el = root.find(f".//{ns}DomainGetRegistrarLockResult")
@@ -1015,7 +1151,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         params["DomainName"] = str(domain_name).strip().lower()
         params["LockAction"] = "LOCK" if is_locked else "UNLOCK"
         resp = self._request_with_ip_retry("POST", params, timeout=15)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         self._check_xml_errors(resp.text)
         return {
             "success": True,
@@ -1031,7 +1167,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         params["ProductType"] = "DOMAIN"
         params["ProductName"] = clean_tld
         resp = self._request_with_ip_retry("GET", params, timeout=20)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         root = self._check_xml_errors(resp.text)
         ns = "{http://api.namecheap.com/xml.response}"
         prices = {}
@@ -1062,7 +1198,7 @@ class NamecheapAdapter(BaseRegistrarAdapter):
         params = self._base_params("namecheap.domains.check")
         params["DomainList"] = domain_name
         resp = self._request_with_ip_retry("GET", params, timeout=12)
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         root = ET.fromstring(resp.text)
         ns = "{http://api.namecheap.com/xml.response}"
         result = root.find(f".//{ns}DomainCheckResult")
@@ -2131,6 +2267,17 @@ class DynadotAdapter(BaseRegistrarAdapter):
     API_URL = "https://api.dynadot.com/api3.json"
     CONSOLE_URL = "https://www.dynadot.com/account/domain/name/manage.html"
 
+    # Official Dynadot marketplace categories that do not require a sub_category.
+    FOR_SALE_CATEGORIES = (
+        "other",
+        "uncategorized",
+        "finance",
+        "fashion",
+        "science",
+        "real_estate",
+        "careers_education",
+    )
+
     def __init__(self):
         super().__init__("Dynadot")
 
@@ -2150,7 +2297,10 @@ class DynadotAdapter(BaseRegistrarAdapter):
             params.update(extra_params)
         resp = None
         for attempt in range(3):
-            resp = requests.get(self.API_URL, params=params, timeout=timeout)
+            try:
+                resp = requests.get(self.API_URL, params=params, timeout=timeout)
+            except requests.exceptions.RequestException as e:
+                _reraise_sanitized_request_error(e)
             if resp.status_code == 429 and attempt < 2:
                 try:
                     wait = int(resp.headers.get("Retry-After") or (5 * (attempt + 1)))
@@ -2160,7 +2310,7 @@ class DynadotAdapter(BaseRegistrarAdapter):
                 continue
             break
         if not resp.ok:
-            raise RuntimeError(f"Dynadot HTTP {resp.status_code}: {resp.text[:200]}")
+            raise RuntimeError(f"Dynadot HTTP {resp.status_code}: {_sanitize_url_secrets(resp.text[:200])}")
         data = resp.json() or {}
         if "error" in data:
             raise RuntimeError(f"Dynadot API error: {data['error']}")
@@ -2329,19 +2479,75 @@ class DynadotAdapter(BaseRegistrarAdapter):
                 'domains': [by_name[k] for k in sorted(by_name)]}
 
     def set_nameservers(self, domain_name: str, nameservers: List[str]) -> Dict[str, Any]:
+        if is_dynadot_default_nameservers(nameservers):
+            return self.reset_nameservers_to_default(domain_name)
         params: Dict[str, Any] = {"domain": domain_name}
         for i, ns in enumerate(nameservers[:13]):
             params[f"ns{i}"] = ns.strip()
         self._call_api3("set_ns", params, timeout=15)
         return {"success": True, "provider": self.name, "domain_name": domain_name, "nameservers": nameservers}
 
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        clean = str(domain_name or "").strip().lower()
+        cur_ns: List[str] = []
+        try:
+            info = self.get_domain_info(clean)
+            if isinstance(info, dict):
+                cur_ns = info.get("nameservers") or []
+        except Exception:
+            cur_ns = []
+
+        cleared_ns = False
+        if not is_dynadot_default_nameservers(cur_ns):
+            self._call_api3("set_clear_domain_setting", {"domain": clean, "service": "nameservers"}, timeout=15)
+            cleared_ns = True
+
+        existing_records: List[Dict[str, Any]] = []
+        try:
+            dns_res = self.list_dns_records(clean)
+            if isinstance(dns_res, dict):
+                existing_records = dns_res.get("records") or []
+        except Exception:
+            existing_records = []
+
+        records_rewritten = 0
+        if existing_records:
+            self._push_all_dynadot_dns(clean, existing_records, append_only=False)
+            records_rewritten = len(existing_records)
+
+        ns = list(DYNADOT_DEFAULT_NAMESERVERS)
+        return {
+            "success": True,
+            "provider": self.name,
+            "domain_name": clean,
+            "nameservers": ns,
+            "cleared_nameservers": cleared_ns,
+            "records_rewritten": records_rewritten,
+            "message": "Successfully reset nameservers to Dynadot default DNS",
+        }
+
     def list_dns_records(self, domain_name: str) -> Dict[str, Any]:
         data = self._call_api3("get_dns", {"domain": domain_name}, timeout=15)
         resp_obj = data.get("GetDnsResponse") or data.get("get_dns_response") or {}
-        dns_content = resp_obj.get("GetDns") or resp_obj.get("NameServerSettings") or resp_obj
+        dns_content = (
+            resp_obj.get("GetDns")
+            or resp_obj.get("GetDnsContent")
+            or resp_obj.get("NameServerSettings")
+            or resp_obj
+        )
+        if isinstance(dns_content, dict) and isinstance(dns_content.get("NameServerSettings"), dict):
+            dns_content = dns_content["NameServerSettings"]
+        if not isinstance(dns_content, dict):
+            dns_content = {}
         records: List[Dict[str, Any]] = []
 
-        main_recs = dns_content.get("MainRecords") or dns_content.get("main_records") or []
+        main_recs = (
+            dns_content.get("MainDomains")
+            or dns_content.get("MainRecords")
+            or dns_content.get("main_domains")
+            or dns_content.get("main_records")
+            or []
+        )
         if isinstance(main_recs, dict):
             main_recs = [main_recs]
         for r in main_recs:
@@ -2349,20 +2555,35 @@ class DynadotAdapter(BaseRegistrarAdapter):
                 continue
             rtype = str(r.get("RecordType") or r.get("record_type") or "").upper()
             val = str(r.get("Value") or r.get("value") or "")
-            dist = r.get("Value2") or r.get("distance")
+            dist = r.get("Value2") or r.get("Distance") or r.get("distance") or r.get("value2")
             if rtype and val:
                 records.append({"type": rtype, "host": "@", "name": "@", "value": val, "distance": dist})
 
-        sub_recs = dns_content.get("Subdomains") or dns_content.get("sub_records") or []
+        sub_recs = (
+            dns_content.get("SubDomains")
+            or dns_content.get("Subdomains")
+            or dns_content.get("sub_domains")
+            or dns_content.get("sub_records")
+            or []
+        )
         if isinstance(sub_recs, dict):
             sub_recs = [sub_recs]
         for r in sub_recs:
             if not isinstance(r, dict):
                 continue
-            sub = str(r.get("Subhost") or r.get("subdomain") or "").strip() or "@"
+            sub = str(
+                r.get("Subhost")
+                or r.get("SubHost")
+                or r.get("Subdomain")
+                or r.get("subdomain")
+                or r.get("subhost")
+                or r.get("Host")
+                or r.get("host")
+                or ""
+            ).strip() or "@"
             rtype = str(r.get("RecordType") or r.get("record_type") or "").upper()
             val = str(r.get("Value") or r.get("value") or "")
-            dist = r.get("Value2") or r.get("distance")
+            dist = r.get("Value2") or r.get("Distance") or r.get("distance") or r.get("value2")
             if rtype and val:
                 records.append({"type": rtype, "host": sub, "name": sub, "value": val, "distance": dist})
 
@@ -2384,6 +2605,8 @@ class DynadotAdapter(BaseRegistrarAdapter):
                 params[f"main_record{main_idx}"] = val
                 if rtype == "mx":
                     params[f"main_recordx{main_idx}"] = str(dist if dist is not None else 10)
+                elif rtype == "forward":
+                    params[f"main_recordx{main_idx}"] = str(dist if dist is not None else 1)
                 main_idx += 1
             else:
                 params[f"subdomain{sub_idx}"] = host
@@ -2391,28 +2614,92 @@ class DynadotAdapter(BaseRegistrarAdapter):
                 params[f"sub_record{sub_idx}"] = val
                 if rtype == "mx":
                     params[f"sub_recordx{sub_idx}"] = str(dist if dist is not None else 10)
+                elif rtype == "forward":
+                    params[f"sub_recordx{sub_idx}"] = str(dist if dist is not None else 1)
                 sub_idx += 1
         self._call_api3("set_dns2", params, timeout=18)
 
-    def add_dns_record(self, domain_name: str, record_type: str, host: str, value: str, ttl: int = 300) -> Dict[str, Any]:
-        """Non-destructive DNS record addition on Dynadot using add_dns_to_current_setting=1."""
-        norm_host = (host or "@").strip() or "@"
-        norm_type = record_type.upper().strip()
-        norm_val = str(value).strip()
+    @staticmethod
+    def _normalize_dynadot_dns_value(record_type: str, value: Any) -> str:
+        """Normalizes a DNS value for duplicate detection.
 
+        CNAME/MX lose their trailing dot, TXT loses its outer double quotes.
+        """
+        rtype = str(record_type or "").strip().upper()
+        val = str(value or "").strip()
+        if rtype in ("CNAME", "MX"):
+            val = val.rstrip(".")
+        elif rtype == "TXT":
+            if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+                val = val[1:-1]
+        return val
+
+    @classmethod
+    def _dynadot_dns_key(cls, record: Dict[str, Any]) -> Tuple[str, str, str, str]:
+        """Stable (type, host, value, distance) key used to detect exact DNS duplicates."""
+        rtype = str(record.get("type") or "").strip().upper()
+        host = (str(record.get("host") or record.get("name") or "@").strip() or "@").lower()
+        val = cls._normalize_dynadot_dns_value(rtype, record.get("value"))
+        dist = record.get("distance") if rtype in ("MX", "SRV", "FORWARD") else None
+        return (rtype, host, val, "" if dist is None else str(dist).strip())
+
+    def add_dns_record(self, domain_name: str, record_type: str, host: str, value: str, ttl: int = 300) -> Dict[str, Any]:
+        """Non-destructive DNS record addition on Dynadot using add_dns_to_current_setting=1.
+
+        Deduplicates against the live zone before writing and self-heals the Dynadot
+        "Dns Settings reached the upper limit" error by rewriting a deduplicated zone.
+        """
+        clean = str(domain_name or "").strip().lower()
+        norm_host = (host or "@").strip() or "@"
+        norm_type = str(record_type or "TXT").upper().strip()
+        norm_val = str(value or "").strip()
+
+        existing: List[Dict[str, Any]] = []
+        read_ok = True
         try:
-            existing = self.list_dns_records(domain_name).get("records") or []
-            for r in existing:
-                if (str(r.get("host") or "@") == norm_host
-                        and str(r.get("type") or "").upper() == norm_type
-                        and str(r.get("value") or "") == norm_val):
-                    return {"success": True, "provider": self.name, "domain_name": domain_name, "already_present": True}
+            existing = self.list_dns_records(clean).get("records") or []
         except Exception:
-            pass
+            existing = []
+            read_ok = False
 
         new_rec = {"host": norm_host, "type": norm_type, "value": norm_val, "distance": 10}
-        self._push_all_dynadot_dns(domain_name, [new_rec], append_only=True)
-        return {"success": True, "provider": self.name, "domain_name": domain_name, "record": new_rec}
+        new_key = self._dynadot_dns_key(new_rec)
+        for r in existing:
+            if isinstance(r, dict) and self._dynadot_dns_key(r) == new_key:
+                return {
+                    "success": True,
+                    "already_present": True,
+                    "provider": self.name,
+                    "domain_name": clean,
+                }
+
+        try:
+            self._push_all_dynadot_dns(clean, [new_rec], append_only=True)
+        except RuntimeError as e:
+            if "upper limit" not in str(e).lower() or not read_ok or not existing:
+                raise
+            deduped: List[Dict[str, Any]] = []
+            seen = set()
+            for r in existing:
+                if not isinstance(r, dict):
+                    continue
+                key = self._dynadot_dns_key(r)
+                if key in seen:
+                    continue
+                seen.add(key)
+                deduped.append(r)
+            if new_key not in seen:
+                deduped.append(new_rec)
+            self._push_all_dynadot_dns(clean, deduped, append_only=False)
+            return {
+                "success": True,
+                "provider": self.name,
+                "domain_name": clean,
+                "record": new_rec,
+                "deduplicated": True,
+                "total_records": len(deduped),
+            }
+        return {"success": True, "provider": self.name, "domain_name": clean, "record": new_rec}
 
     def remove_dns_record(self, domain_name: str, record_type: str, host: str, value: str) -> Dict[str, Any]:
         """Remove a specific DNS record while preserving all other Dynadot DNS records."""
@@ -2439,35 +2726,210 @@ class DynadotAdapter(BaseRegistrarAdapter):
         self._push_all_dynadot_dns(domain_name, remaining, append_only=False)
         return {"success": True, "provider": self.name, "removed": True, "remaining_total": len(remaining)}
 
-    def set_for_sale(self, domain_name: str, price_usd: float, currency: str = "USD") -> Dict[str, Any]:
-        """List a Dynadot domain for sale on the Dynadot Open Marketplace.
+    def set_for_sale(
+        self,
+        domain_name: str,
+        price_usd: float,
+        currency: str = "USD",
+        min_offer_price: Optional[float] = None,
+        listing_type: Optional[str] = None,
+        installment: Optional[str] = None,
+        maximum_installments: Optional[int] = None,
+        description: Optional[str] = None,
+        category: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """List a NATIVE Dynadot domain on the Dynadot Marketplace via official API3 command=set_for_sale.
 
-        Switched to the v2 client (dynadot_v2): HMAC-SHA256 signature + endpoint
-        listing_other_registrar_domain. The price is in USD; the client converts
-        to cents (x100) for the v2 API (buy_now_price is a Long in cents).
+        Never calls /aftermarket/{domain}/listing_other_registrar_domain (which is strictly
+        for external-registrar domains). Preserves registrar nameservers and existing DNS/Sovereign records.
         """
+        dom = str(domain_name or "").strip().lower()
+        cur = (currency or "USD").strip().upper()
+        cat = str(category or "").strip().lower()
+        if cat not in self.FOR_SALE_CATEGORIES:
+            cat = "other"
+
+        def _fmt_amt(v: float) -> str:
+            f = float(v)
+            return str(int(f)) if f == int(f) else f"{f:.2f}"
+
+        has_bin = price_usd is not None and float(price_usd) > 0
+        has_min = min_offer_price is not None and float(min_offer_price) > 0
+        if listing_type:
+            lt = str(listing_type).strip().lower()
+        elif has_bin and has_min:
+            lt = "buy_now_and_make_offer"
+        elif has_bin:
+            lt = "buy_now"
+        else:
+            lt = "make_offer"
+
+        params: Dict[str, Any] = {
+            "domains": dom,
+            "for_sale_type": "marketplace",
+            "listing_type": lt,
+            "category": cat,
+        }
+        if has_bin:
+            params["price"] = _fmt_amt(price_usd)
+        if has_min:
+            params["minimum_offer"] = _fmt_amt(min_offer_price)
+        if installment is not None and str(installment).strip().lower() in ("yes", "true", "1"):
+            params["installment"] = "Yes"
+            if maximum_installments is not None:
+                params["maximum_installments"] = str(max(2, min(int(maximum_installments), 12)))
+        if description:
+            params["description"] = str(description).strip()[:1000]
+
+        unlocked_for_sale = False
         try:
-            from dynadot_v2 import DynadotV2Client
-        except ImportError:
-            from connectors.dynadot_v2 import DynadotV2Client
-        client = DynadotV2Client()
-        if not client.is_configured():
-            raise RuntimeError("DYNADOT_API_KEY / Secret_Key_dynadot missing (v2 API required)")
-        dom = str(domain_name).strip().lower()
-        data = client.set_listing_price(
-            dom,
-            float(price_usd),
-            listing_type="buy_now",
-            for_sale_type="marketplace",
-            currency=(currency or "USD"),
-        )
-        return {"success": True, "provider": self.name, "domain_name": dom,
-                "price": float(price_usd), "raw": data}
+            data = self._call_api3("set_for_sale", params, timeout=15)
+        except RuntimeError as first_err:
+            err_low = str(first_err).lower()
+            needs_unlock = (
+                "please unlock your domain" in err_low
+                or ("unlock" in err_low and "domain" in err_low)
+            )
+            if not needs_unlock:
+                raise
+            manual_instruction = (
+                "Unlock domain / Account Security PIN in Dynadot -> Manage Domains -> "
+                "Unlock Domains, then retry"
+            )
+            try:
+                self.set_transfer_lock(dom, False)
+            except Exception as unlock_err:
+                return {
+                    "success": False,
+                    "manual_required": True,
+                    "provider": self.name,
+                    "domain_name": dom,
+                    "mode": "api3_native_marketplace",
+                    "unlocked_for_sale": False,
+                    "detail": manual_instruction,
+                    "error": f"{manual_instruction} (API unlock failed: {str(unlock_err)[:160]})",
+                    "raw_error": str(first_err)[:200],
+                    "unlock_error": str(unlock_err)[:200],
+                }
+            try:
+                data = self._call_api3("set_for_sale", params, timeout=15)
+                unlocked_for_sale = True
+            except RuntimeError as retry_err:
+                retry_low = str(retry_err).lower()
+                if any(tok in retry_low for tok in ("unlock", "lock", "security", "pin", "auction")):
+                    return {
+                        "success": False,
+                        "manual_required": True,
+                        "provider": self.name,
+                        "domain_name": dom,
+                        "mode": "api3_native_marketplace",
+                        "unlocked_for_sale": False,
+                        "detail": manual_instruction,
+                        "error": f"{manual_instruction} (retry failed: {str(retry_err)[:160]})",
+                        "raw_error": str(first_err)[:200],
+                        "unlock_error": str(retry_err)[:200],
+                    }
+                raise
+
+        return {
+            "success": True,
+            "provider": self.name,
+            "domain_name": dom,
+            "mode": "api3_native_marketplace",
+            "listing_type": lt,
+            "price": float(price_usd) if price_usd is not None else None,
+            "min_offer_price": float(min_offer_price) if has_min else None,
+            "currency": cur,
+            "nameservers_modified": False,
+            "unlocked_for_sale": unlocked_for_sale,
+            "note": (
+                "Listed on Dynadot Marketplace via native API3 command=set_for_sale "
+                "(for_sale_type=marketplace); registrar nameservers and existing DNS/Sovereign "
+                "records are not modified by this CRM call."
+            ),
+            "raw": data,
+        }
+
+    def get_native_for_sale_listings(self) -> Dict[str, Dict[str, Any]]:
+        """Read-only native Dynadot marketplace listings via API3 list_domain (isForSale == 'yes'),
+        enriched best-effort with get_listing_item for price and listing type."""
+        if not self.is_configured():
+            return {}
+        data = self._call_api3("list_domain", timeout=20)
+        resp_obj = data.get("ListDomainInfoResponse") or data.get("list_domain_info_response") or {}
+        doms = resp_obj.get("MainDomains") or resp_obj.get("domain_info_list") or []
+        out: Dict[str, Dict[str, Any]] = {}
+        for d in doms:
+            info = d.get("DomainInfo") or d if isinstance(d, dict) else {}
+            name = (info.get("Name") or info.get("name") or "").strip().lower()
+            if not name:
+                continue
+            is_fs = str(info.get("isForSale") or info.get("is_for_sale") or "").strip().lower()
+            if is_fs not in ("yes", "true", "1"):
+                continue
+            fst = "Buy Now"
+            price_val: Any = ""
+            try:
+                item_data = self._call_api3("get_listing_item", {"domain": name, "currency": "usd"}, timeout=12)
+                item_resp = item_data.get("GetListingItemResponse") or item_data.get("get_listing_item_response") or {}
+                item_obj = item_resp.get("Listing") or item_resp.get("listing") or item_resp
+                if isinstance(item_obj, list) and item_obj:
+                    item_obj = item_obj[0]
+                if isinstance(item_obj, dict):
+                    raw_p = item_obj.get("Price") or item_obj.get("price")
+                    if raw_p not in (None, ""):
+                        price_val = str(raw_p).strip()
+                    raw_t = str(item_obj.get("Type") or item_obj.get("type") or "").strip().upper()
+                    if raw_t == "MAKE_OFFER":
+                        fst = "Make Offer"
+                    elif raw_t in ("BIN", "BUY_NOW", "BUY_NOW_AND_MAKE_OFFER"):
+                        fst = "Buy Now"
+            except Exception:
+                pass
+            out[name] = {
+                "domain_name": name,
+                "verify_status": "verified",
+                "for_sale_type": fst,
+                "price": price_val,
+                "registrar": "Dynadot",
+                "native": True,
+            }
+        return out
+
+    def set_forwarding_dns(self, domain_name: str, target_url: str) -> Dict[str, Any]:
+        """Configure 301 URL forwarding via set_dns2 (forward, main_recordx=1) while preserving MX/TXT/NS."""
+        clean = str(domain_name or "").strip().lower()
+        url = str(target_url or "").strip()
+        if not url:
+            raise ValueError("target_url is required for Dynadot forwarding")
+        existing = self.list_dns_records(clean).get("records") or []
+        web_types = {"a", "cname", "forward", "stealth", "forwarding", "url", "url301", "frame"}
+        web_hosts = {"@", "", clean, "www", f"www.{clean}"}
+        preserved = [
+            r for r in existing
+            if not (
+                isinstance(r, dict)
+                and str(r.get("type") or "").strip().lower() in web_types
+                and (str(r.get("host") or r.get("name") or "@").strip().lower() or "@") in web_hosts
+            )
+        ]
+        merged = list(preserved) + [
+            {"host": "@", "type": "forward", "value": url, "distance": 1},
+            {"host": "www", "type": "forward", "value": url, "distance": 1},
+        ]
+        self._push_all_dynadot_dns(clean, merged, append_only=False)
+        return {
+            "success": True,
+            "provider": self.name,
+            "domain_name": clean,
+            "target_url": url,
+            "total_records": len(merged),
+        }
 
     def disable_for_sale(self, domain_name: str) -> Dict[str, Any]:
         """Disable Dynadot For-Sale marketplace/lander listing before switching DNS/lander."""
         clean = str(domain_name or "").strip().lower()
-        self._call_api3("set_for_sale", {"domain": clean, "for_sale_type": "not_for_sale"}, timeout=15)
+        self._call_api3("set_for_sale", {"domains": clean, "for_sale_type": "not_for_sale"}, timeout=15)
         return {"success": True, "provider": self.name, "domain_name": clean, "disabled": True}
 
     def clear_forwarding(self, domain_name: str) -> Dict[str, Any]:
@@ -2697,6 +3159,17 @@ class PorkbunAdapter(BaseRegistrarAdapter):
         resp = requests.post(url, json=payload, timeout=12)
         resp.raise_for_status()
         return {"success": True, "provider": self.name, "domain_name": domain_name, "nameservers": nameservers}
+
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        ns = list(PORKBUN_DEFAULT_NAMESERVERS)
+        self.set_nameservers(domain_name, ns)
+        return {
+            "success": True,
+            "provider": self.name,
+            "domain_name": domain_name,
+            "nameservers": ns,
+            "message": "Successfully reset nameservers to Porkbun default DNS",
+        }
 
     def list_dns_records(self, domain_name: str) -> Dict[str, Any]:
         url = f"{self.BASE_URL}/dns/retrieve/{domain_name}"
@@ -3047,6 +3520,21 @@ class GoDaddyAdapter(BaseRegistrarAdapter):
         resp = self._request("PATCH", url, json=payload, timeout=12)
         resp.raise_for_status()
         return {"success": True, "provider": self.name, "domain_name": domain_name, "nameservers": nameservers}
+
+    def reset_nameservers_to_default(self, domain_name: str) -> Dict[str, Any]:
+        return {
+            "success": False,
+            "manual_required": True,
+            "provider": self.name,
+            "domain_name": domain_name,
+            "nameservers": [],
+            "console_url": self.get_deep_link(domain_name),
+            "message": (
+                f"GoDaddy assigns per-domain default nameservers (domaincontrol.com) and has no "
+                f"reset-to-default API. Provide saved base_nameservers or reset to GoDaddy Default "
+                f"manually in the console ({self.get_deep_link(domain_name)})."
+            ),
+        }
 
     def list_dns_records(self, domain_name: str) -> Dict[str, Any]:
         url = f"{self.BASE_URL}/domains/{domain_name}/records"
@@ -3413,12 +3901,14 @@ class RegistrarManager:
             return 'Unstoppable Domains'
         if 'atom.com' in ns:
             return 'Atom'
-        if 'namecheap.com' in ns:
+        if 'namecheap.com' in ns or 'registrar-servers.com' in ns:
             return 'Namecheap'
-        if 'dynadot.com' in ns:
+        if 'dynadot.com' in ns or 'dyna-ns.net' in ns:
             return 'Dynadot'
         if 'porkbun.com' in ns:
             return 'Porkbun'
+        if 'domaincontrol.com' in ns:
+            return 'GoDaddy'
         return ''
 
     @classmethod

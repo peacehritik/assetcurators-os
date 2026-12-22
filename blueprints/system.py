@@ -399,7 +399,7 @@ def api_system_verify_sales_landers():
 def api_health():
     """Unauthenticated health probe (CapRover health-check)."""
     return jsonify({'success': True, 'app': 'domain-portfolio-crm',
-                    'product': 'AssetCurators OS', 'version': '1.0.0',
+                    'product': 'AssetCurators OS', 'version': '1.1.0',
                     'author': 'Hafid Baslam', 'license': 'PolyForm-Noncommercial-1.0.0',
                     'time': datetime.now(pytz.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')})
 

@@ -412,10 +412,11 @@
             return { mode: "none", nsProvider: "", label: "None / Live Site", catchallImpacted: false };
         }
         if (window.hasCloudflareNameservers && window.hasCloudflareNameservers(d)) {
+            var cfUnlocked = (typeof window.isDomainNsLocked === "function") && !window.isDomainNsLocked(d);
             return {
                 mode: "cloudflare",
                 nsProvider: "",
-                label: "Active Website (Cloudflare - NS Locked)",
+                label: cfUnlocked ? "Active Website (Cloudflare - NS Unlocked)" : "Active Website (Cloudflare - NS Locked)",
                 catchallImpacted: false
             };
         }

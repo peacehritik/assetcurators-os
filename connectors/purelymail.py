@@ -488,9 +488,27 @@ class PurelymailClient:
         clean = str(domain_name).strip().lower()
         existing = {d["name"] for d in self.list_domains()}
         if clean in existing:
-            return {"already_added": True, "domain": clean}
-        self._request("/addDomain", {"domainName": clean})
-        return {"already_added": False, "domain": clean}
+            return {"already_added": True, "added": True, "status": "ok", "domain": clean}
+        try:
+            self._request("/addDomain", {"domainName": clean})
+        except RuntimeError as e:
+            if "already exists" in str(e).lower():
+                return {
+                    "already_added": False,
+                    "added": False,
+                    "domain": clean,
+                    "status": "conflict_other_account",
+                    "conflict_other_account": True,
+                    "error_code": "conflict_other_account",
+                    "detail": (
+                        f"Domain {clean} is still attached to another PurelyMail account (previous owner). "
+                        f"Remove it at https://purelymail.com/manage/domains on the old account or contact "
+                        f"support@purelymail.com with the live purelymail_ownership_proof TXT record to release it."
+                    ),
+                    "raw_error": str(e)[:160],
+                }
+            raise
+        return {"already_added": False, "added": True, "status": "ok", "domain": clean}
 
     def recheck_domain_dns(self, domain_name: str) -> Dict[str, Any]:
         """POST /updateDomainSettings with recheckDns=True."""

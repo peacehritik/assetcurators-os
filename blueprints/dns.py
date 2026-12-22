@@ -4,7 +4,7 @@
 from flask import jsonify, request
 from flask import Blueprint
 from registrars import RegistrarManager
-from app import CLOUDFLARE, DNS_PRESETS, MARKETPLACE_DISPLAY, MARKETPLACE_KEYS, MARKETPLACE_PRESETS, _cf_lock_error, _cloudflare_locked, _live_ns, _marketplace_txt, _ns_locked_error, _parking_marketplace, _push_ns, _restore_to_base_ns, app, audit_dns, get_db, notify_dns_event, row_to_dict, send_error_alert
+from app import CLOUDFLARE, DNS_PRESETS, MARKETPLACE_DISPLAY, MARKETPLACE_KEYS, MARKETPLACE_PRESETS, _atom_premium_lock_error, _cf_lock_error, _cf_ns_change_blocked, _cloudflare_locked, _is_atom_nameserver_set, _is_atom_premium_active, _live_ns, _marketplace_txt, _mask_log_secrets, _non_cf_provider_for_ns, _ns_locked_error, _parking_marketplace, _push_ns, _restore_to_base_ns, app, audit_dns, get_db, notify_dns_event, row_to_dict, send_error_alert
 
 bp = Blueprint('dns', __name__)
 
@@ -134,44 +134,51 @@ def api_dns_set_nameservers(domain_id):
     conn = get_db()
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT domain_name, registrar, current_nameservers, base_nameservers, ns_locked, records_unlocked FROM domains WHERE id = ?", (domain_id,))
+        cursor.execute("SELECT domain_name, registrar, dns_provider, current_nameservers, base_nameservers, ns_locked, records_unlocked FROM domains WHERE id = ?", (domain_id,))
         d = cursor.fetchone()
         if not d:
             return jsonify({'error': 'Domain not found'}), 404
 
-        _cf_name, _cf_locked = _cloudflare_locked(cursor, domain_id)
-        if _cf_locked:
-            return _cf_lock_error(_cf_name)
-
-        # ns_locked fail-closed: a locked domain accepts no nameserver change.
-        if int(d['ns_locked'] or 0) == 1:
+        _cf_name, _ns_blk, _ns_reason = _cf_ns_change_blocked(cursor, domain_id)
+        if _ns_blk:
+            if _ns_reason in ('cf_locked', 'cf_unverified'):
+                return _cf_lock_error(_cf_name)
             return _ns_locked_error(d['domain_name'])
+
+        # Atom Premium exclusivity lock: must stay on atom.com nameservers.
+        if _is_atom_premium_active(cursor, d['domain_name']) and not _is_atom_nameserver_set(nameservers):
+            return _atom_premium_lock_error(d['domain_name'])
 
         domain_name = d['domain_name']
         old_ns = d['current_nameservers'] or ''
         ns_str = ",".join(nameservers)
         adapter = RegistrarManager.get_adapter(d['registrar'])
-
-        # Capture base NS (current non-parking NS) before overwriting with a parking preset
         cur_db_ns = [ns.strip() for ns in old_ns.split(',') if ns.strip()]
-        if cur_db_ns and not _parking_marketplace(cur_db_ns) and not (d['base_nameservers'] or '').strip():
-            cursor.execute("UPDATE domains SET base_nameservers = ? WHERE id = ?", (old_ns, domain_id))
-            conn.commit()
 
         # Detect marketplace from nameservers (any known parking NS set)
         detected_marketplace = _parking_marketplace(nameservers)
 
-        # Always save locally first (source of truth for the CRM)
-        cursor.execute("UPDATE domains SET current_nameservers = ?, dns_configured = 1 WHERE id = ?", (ns_str, domain_id))
-        conn.commit()
-
         api_status = adapter.check_api_status() if adapter.is_configured() else {'status': 'not_configured'}
 
         if api_status.get('status') == 'ok':
-            # Push via API
+            # Push via API first - only mutate domains table after confirmed API success
             try:
-                adapter.set_nameservers(domain_name, nameservers)
-                # Save marketplace to DB if a preset was detected
+                ns_res = adapter.set_nameservers(domain_name, nameservers)
+                if isinstance(ns_res, dict) and ns_res.get('success') is False:
+                    raise RuntimeError(str(ns_res.get('error') or ns_res.get('message') or 'Registrar rejected nameserver update'))
+                # Capture base NS (current non-parking NS) before overwriting with a parking preset
+                if cur_db_ns and not _parking_marketplace(cur_db_ns) and not (d['base_nameservers'] or '').strip():
+                    cursor.execute("UPDATE domains SET base_nameservers = ? WHERE id = ?", (old_ns, domain_id))
+                was_cf_prov = ((d['dns_provider'] or '').strip().lower() == 'cloudflare')
+                if was_cf_prov and not RegistrarManager.is_cloudflare_ns(nameservers):
+                    new_dns_prov = _non_cf_provider_for_ns(nameservers, d['registrar'] or '')
+                    cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ?, dns_configured = 1 WHERE id = ?",
+                                   (ns_str, new_dns_prov, domain_id))
+                elif RegistrarManager.is_cloudflare_ns(nameservers):
+                    cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = 'Cloudflare', dns_configured = 1 WHERE id = ?",
+                                   (ns_str, domain_id))
+                else:
+                    cursor.execute("UPDATE domains SET current_nameservers = ?, dns_configured = 1 WHERE id = ?", (ns_str, domain_id))
                 if detected_marketplace:
                     cursor.execute("SELECT marketplaces FROM domains WHERE id = ?", (domain_id,))
                     old_mkt = (cursor.fetchone() or (None,))[0] or ''
@@ -179,7 +186,7 @@ def api_dns_set_nameservers(domain_id):
                     mp_set.add(detected_marketplace)
                     cursor.execute("UPDATE domains SET marketplaces = ? WHERE id = ?",
                                    (','.join(sorted(mp_set)), domain_id))
-                    conn.commit()
+                conn.commit()
                 audit_dns(conn, domain_id, 'nameservers_updated', d['registrar'],
                           {"nameservers": nameservers, "preset": preset_name, "old": old_ns, "via": "api"}, 'success')
                 # Verify by read-back (best effort)
@@ -195,7 +202,7 @@ def api_dns_set_nameservers(domain_id):
                     verified = False  # write OK, read-back not possible
                 return jsonify({
                     'success': True,
-                    'message': f'Nameservers → {preset_name or "custom"} via {d["registrar"]} API',
+                    'message': f'Nameservers -> {preset_name or "custom"} via {d["registrar"]} API',
                     'nameservers': nameservers,
                     'verified': verified,
                     'actual_nameservers': actual_ns,
@@ -203,51 +210,36 @@ def api_dns_set_nameservers(domain_id):
                     'detected_marketplace': detected_marketplace
                 })
             except Exception as api_err:
-                err_msg = str(api_err)
+                err_msg = _mask_log_secrets(str(api_err))
                 print(f"[DNS NS API ERROR] {domain_name}: {err_msg}")
-                # Even on API failure, save marketplace locally
-                if detected_marketplace:
-                    cursor.execute("SELECT marketplaces FROM domains WHERE id = ?", (domain_id,))
-                    old_mkt = (cursor.fetchone() or (None,))[0] or ''
-                    mp_set = set(m.strip() for m in old_mkt.split(',') if m.strip())
-                    mp_set.add(detected_marketplace)
-                    cursor.execute("UPDATE domains SET marketplaces = ? WHERE id = ?",
-                                   (','.join(sorted(mp_set)), domain_id))
-                    conn.commit()
                 audit_dns(conn, domain_id, 'nameservers_updated', d['registrar'],
-                          {"nameservers": nameservers, "preset": preset_name, "old": old_ns, "via": "api_failed"}, 'failed')
-                send_error_alert(f"DNS NS push failed — {domain_name}",
-                                 f"Registrar: {d['registrar']}\nDomain: {domain_name}\nError: {err_msg}\nNew NS: {ns_str}\nOld NS: {old_ns}")
+                          {"nameservers": nameservers, "preset": preset_name, "old": old_ns,
+                           "via": "api_failed", "error": err_msg[:200]}, 'failed')
+                send_error_alert(f"DNS NS push failed - {domain_name}",
+                                 f"Registrar: {d['registrar']}\nDomain: {domain_name}\nError: {err_msg}\nTarget NS: {ns_str}\nObserved NS: {old_ns}")
                 return jsonify({
                     'success': True,
                     'mode': 'MANUAL_ASSISTED',
-                    'message': f"API {d['registrar']} failed: {err_msg[:100]}. NS stored locally — apply manually.",
+                    'message': f"API {d['registrar']} failed: {err_msg[:100]}. CRM observed NS unchanged - apply manually.",
                     'api_error': err_msg[:200],
                     'nameservers': nameservers,
+                    'current_nameservers': cur_db_ns,
                     'preset_name': preset_name,
                     'detected_marketplace': detected_marketplace,
                     'deep_link': adapter.get_deep_link(domain_name)
                 })
         else:
-            # Manual mode (key missing / invalid / unreachable)
-            # Save marketplace locally based on NS matching
-            if detected_marketplace:
-                cursor.execute("SELECT marketplaces FROM domains WHERE id = ?", (domain_id,))
-                old_mkt = (cursor.fetchone() or (None,))[0] or ''
-                mp_set = set(m.strip() for m in old_mkt.split(',') if m.strip())
-                mp_set.add(detected_marketplace)
-                cursor.execute("UPDATE domains SET marketplaces = ? WHERE id = ?",
-                               (','.join(sorted(mp_set)), domain_id))
-                conn.commit()
+            # Manual mode (key missing / invalid / unreachable): do NOT falsify DB observed NS
             audit_dns(conn, domain_id, 'nameservers_updated', d['registrar'],
                       {"nameservers": nameservers, "preset": preset_name, "old": old_ns, "via": "manual"}, 'pending')
             return jsonify({
                 'success': True,
                 'mode': 'MANUAL_ASSISTED',
-                'message': api_status.get('message', f"Registrar {d['registrar']} not connected. NS stored locally."),
+                'message': api_status.get('message', f"Registrar {d['registrar']} not connected. CRM observed NS unchanged - apply manually."),
                 'api_status': api_status.get('status'),
                 'api_detail': api_status.get('detail', ''),
                 'nameservers': nameservers,
+                'current_nameservers': cur_db_ns,
                 'preset_name': preset_name,
                 'detected_marketplace': detected_marketplace,
                 'deep_link': adapter.get_deep_link(domain_name)
@@ -255,8 +247,9 @@ def api_dns_set_nameservers(domain_id):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        send_error_alert(f"Server error DNS NS - domain #{domain_id}", traceback.format_exc()[:1500])
-        return jsonify({'error': str(e)}), 500
+        safe_err = _mask_log_secrets(str(e))
+        send_error_alert(f"Server error DNS NS - domain #{domain_id}", _mask_log_secrets(traceback.format_exc()[:1500]))
+        return jsonify({'error': safe_err}), 500
     finally:
         conn.close()
 
@@ -271,12 +264,15 @@ def api_dns_restore_base(domain_id):
         d = cursor.fetchone()
         if not d:
             return jsonify({'error': 'Domain not found'}), 404
-        _cf_name, _cf_locked = _cloudflare_locked(cursor, domain_id)
-        if _cf_locked:
-            return _cf_lock_error(_cf_name)
-        # ns_locked fail-closed: restoring the base NS is a nameserver change.
-        if int(d['ns_locked'] or 0) == 1:
+        _cf_name, _ns_blk, _ns_reason = _cf_ns_change_blocked(cursor, domain_id)
+        if _ns_blk:
+            if _ns_reason in ('cf_locked', 'cf_unverified'):
+                return _cf_lock_error(_cf_name)
             return _ns_locked_error(d['domain_name'])
+        # Atom Premium exclusivity lock: restoring non-Atom base NS is blocked.
+        base_list = [n.strip() for n in (d['base_nameservers'] or '').split(',') if n.strip()]
+        if _is_atom_premium_active(cursor, d['domain_name']) and not _is_atom_nameserver_set(base_list):
+            return _atom_premium_lock_error(d['domain_name'])
         domain = row_to_dict(d)
         adapter = RegistrarManager.get_adapter(domain['registrar'])
         api_status = adapter.check_api_status() if adapter.is_configured() else {'status': 'not_configured'}
@@ -302,8 +298,9 @@ def api_dns_restore_base(domain_id):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        send_error_alert(f"Server error restore NS - domain #{domain_id}", traceback.format_exc()[:1500])
-        return jsonify({'error': str(e)}), 500
+        safe_err = _mask_log_secrets(str(e))
+        send_error_alert(f"Server error restore NS - domain #{domain_id}", _mask_log_secrets(traceback.format_exc()[:1500]))
+        return jsonify({'error': safe_err}), 500
     finally:
         conn.close()
 
@@ -325,12 +322,10 @@ def api_dns_set_base_ns(domain_id):
         d = cursor.fetchone()
         if not d:
             return jsonify({'error': 'Domain not found'}), 404
-        # Cloudflare fail-closed: the base NS is nameserver state - a CF
-        # domain must never have it rewritten from the CRM.
-        _cf_name, _cf_locked = _cloudflare_locked(cursor, domain_id)
-        if _cf_locked:
-            return _cf_lock_error(_cf_name)
-        if int(d['ns_locked'] or 0) == 1:
+        _cf_name, _ns_blk, _ns_reason = _cf_ns_change_blocked(cursor, domain_id)
+        if _ns_blk:
+            if _ns_reason in ('cf_locked', 'cf_unverified'):
+                return _cf_lock_error(_cf_name)
             return _ns_locked_error(d['domain_name'])
         cursor.execute("UPDATE domains SET base_nameservers = ? WHERE id = ?", (",".join(ns_list), domain_id))
         conn.commit()

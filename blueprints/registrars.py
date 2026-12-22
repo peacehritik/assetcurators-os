@@ -7,7 +7,7 @@ from datetime import date
 from datetime import datetime
 from registrars import RegistrarManager
 import time
-from app import CLOUDFLARE, _RENEWAL_ARBITRAGE_CACHE, _archive_inherit_for_new_import, _auto_merge_archive_into_active_row, _cf_lock_error, _cloudflare_locked, _lookup_new_domain_data, _ns_locked_error, _parking_marketplace, _renewal_cost_for_tld, _sync_dns_state, app, audit_dns, get_db, normalize_domain_name
+from app import CLOUDFLARE, _RENEWAL_ARBITRAGE_CACHE, _archive_inherit_for_new_import, _auto_merge_archive_into_active_row, _cf_lock_error, _cf_ns_change_blocked, _cloudflare_locked, _lookup_new_domain_data, _non_cf_provider_for_ns, _ns_locked_error, _parking_marketplace, _renewal_cost_for_tld, _sync_dns_state, app, audit_dns, get_db, normalize_domain_name
 
 bp = Blueprint('registrars', __name__)
 
@@ -116,24 +116,28 @@ def api_registrar_sync_provider():
                 cf_detected += 1
 
             row = cursor.execute(
-                "SELECT id, buy_now_price, current_nameservers, base_nameservers, dns_provider, expiration_date FROM domains WHERE domain_name = ?",
+                "SELECT id, buy_now_price, current_nameservers, base_nameservers, dns_provider, ns_locked, expiration_date FROM domains WHERE domain_name = ?",
                 (name,)
             ).fetchone()
             if row:
                 did = row["id"]
                 new_ns = ns_str or row["current_nameservers"] or ""
                 final_ns_list = [n.strip() for n in new_ns.split(",") if n.strip()]
-                is_cf_final = is_cf or RegistrarManager.is_cloudflare_ns(final_ns_list) or (row["dns_provider"] or "").lower() == "cloudflare"
+                was_cf = ((row["dns_provider"] or "").strip().lower() == "cloudflare")
+                is_cf_final = is_cf or RegistrarManager.is_cloudflare_ns(final_ns_list) or was_cf
                 dns_prov = "Cloudflare" if is_cf_final else (row["dns_provider"] or adapter.name)
                 base_ns = row["base_nameservers"] or ""
                 if final_ns_list and not is_cf_final and not _parking_marketplace(final_ns_list):
                     base_ns = ",".join(final_ns_list)
+                # Safe default on first Cloudflare detection only; never overwrite user's ns_locked=0 -> 1.
+                new_ns_locked = 1 if (is_cf_final and not was_cf) else int(row["ns_locked"] or 0)
                 cursor.execute(
                     """UPDATE domains SET registrar = ?, expiration_date = COALESCE(?, expiration_date),
                        current_nameservers = ?, base_nameservers = ?, dns_provider = ?,
+                       ns_locked = ?,
                        dns_configured = CASE WHEN ? != '' THEN 1 ELSE dns_configured END,
                        api_synced = 1, last_sync_date = ? WHERE id = ?""",
-                    (adapter.name, exp_date, new_ns, base_ns, dns_prov, new_ns, now_iso, did)
+                    (adapter.name, exp_date, new_ns, base_ns, dns_prov, new_ns_locked, new_ns, now_iso, did)
                 )
                 updated += 1
                 # Automatic restore of archived prices after renewal (anti-loop).
@@ -149,6 +153,7 @@ def api_registrar_sync_provider():
                     "registrar": adapter.name, "expiration_date": exp_date,
                     "current_nameservers": ns_str, "base_nameservers": base_ns,
                     "dns_provider": dns_prov, "dns_configured": 1 if ns_str else 0,
+                    "ns_locked": 1 if is_cf else 0,
                     "api_synced": 1, "last_sync_date": now_iso,
                 }
                 # Inherits archived prices/metadata if the domain was in the archive.
@@ -377,17 +382,15 @@ def api_registrar_set_nameservers():
     cursor = conn.cursor()
     d = None
     try:
-        cursor.execute("SELECT domain_name, registrar, ns_locked, records_unlocked FROM domains WHERE id = ?", (domain_id,))
+        cursor.execute("SELECT domain_name, registrar, dns_provider, ns_locked, records_unlocked FROM domains WHERE id = ?", (domain_id,))
         d = cursor.fetchone()
         if not d:
             return jsonify({'error': 'Domain not found'}), 404
 
-        _cf_name, _cf_locked = _cloudflare_locked(cursor, domain_id)
-        if _cf_locked:
-            return _cf_lock_error(_cf_name)
-
-        # ns_locked fail-closed: a locked domain accepts no nameserver change.
-        if int(d['ns_locked'] or 0) == 1:
+        _cf_name, _ns_blk, _ns_reason = _cf_ns_change_blocked(cursor, domain_id)
+        if _ns_blk:
+            if _ns_reason in ('cf_locked', 'cf_unverified'):
+                return _cf_lock_error(_cf_name)
             return _ns_locked_error(d['domain_name'])
 
         adapter = RegistrarManager.get_adapter(d['registrar'])
@@ -402,7 +405,16 @@ def api_registrar_set_nameservers():
             return jsonify({'success': True, 'mode': 'MANUAL_ASSISTED', 'deep_link': adapter.get_deep_link(d['domain_name']), 'nameservers': ns_list, 'provider': adapter.name})
 
         adapter.set_nameservers(d['domain_name'], ns_list)
-        cursor.execute("UPDATE domains SET current_nameservers = ?, dns_configured = 1 WHERE id = ?", (ns_str, domain_id))
+        was_cf_prov = ((d['dns_provider'] or '').strip().lower() == 'cloudflare')
+        if was_cf_prov and not RegistrarManager.is_cloudflare_ns(ns_list):
+            new_dns_prov = _non_cf_provider_for_ns(ns_list, d['registrar'] or '')
+            cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ?, dns_configured = 1 WHERE id = ?",
+                           (ns_str, new_dns_prov, domain_id))
+        elif RegistrarManager.is_cloudflare_ns(ns_list):
+            cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = 'Cloudflare', dns_configured = 1 WHERE id = ?",
+                           (ns_str, domain_id))
+        else:
+            cursor.execute("UPDATE domains SET current_nameservers = ?, dns_configured = 1 WHERE id = ?", (ns_str, domain_id))
         # CON-F5: API success is traced with status success.
         audit_dns(conn, domain_id, 'nameservers_updated',
                   d['registrar'] or adapter.name,
@@ -547,24 +559,28 @@ def api_registrar_import_all():
                     cf_detected += 1
 
                 row = cursor.execute(
-                    "SELECT id, buy_now_price, current_nameservers, base_nameservers, dns_provider, expiration_date FROM domains WHERE domain_name = ?",
+                    "SELECT id, buy_now_price, current_nameservers, base_nameservers, dns_provider, ns_locked, expiration_date FROM domains WHERE domain_name = ?",
                     (name,)
                 ).fetchone()
                 if row:
                     did = row["id"]
                     new_ns = ns_str or row["current_nameservers"] or ""
                     final_ns_list = [n.strip() for n in new_ns.split(",") if n.strip()]
-                    is_cf_final = is_cf or RegistrarManager.is_cloudflare_ns(final_ns_list) or (row["dns_provider"] or "").lower() == "cloudflare"
+                    was_cf = ((row["dns_provider"] or "").strip().lower() == "cloudflare")
+                    is_cf_final = is_cf or RegistrarManager.is_cloudflare_ns(final_ns_list) or was_cf
                     dns_prov = "Cloudflare" if is_cf_final else (row["dns_provider"] or adapter.name)
                     base_ns = row["base_nameservers"] or ""
                     if final_ns_list and not is_cf_final and not _parking_marketplace(final_ns_list):
                         base_ns = ",".join(final_ns_list)
+                    # Safe default on first Cloudflare detection only; never overwrite user's ns_locked=0 -> 1.
+                    new_ns_locked = 1 if (is_cf_final and not was_cf) else int(row["ns_locked"] or 0)
                     cursor.execute(
                         """UPDATE domains SET registrar = ?, expiration_date = COALESCE(?, expiration_date),
                            current_nameservers = ?, base_nameservers = ?, dns_provider = ?,
+                           ns_locked = ?,
                            dns_configured = CASE WHEN ? != '' THEN 1 ELSE dns_configured END,
                            api_synced = 1, last_sync_date = ? WHERE id = ?""",
-                        (adapter.name, exp_date, new_ns, base_ns, dns_prov, new_ns, now_iso, did)
+                        (adapter.name, exp_date, new_ns, base_ns, dns_prov, new_ns_locked, new_ns, now_iso, did)
                     )
                     updated += 1
                     # Automatic restore of archived prices after renewal (anti-loop).
@@ -580,6 +596,7 @@ def api_registrar_import_all():
                         "registrar": adapter.name, "expiration_date": exp_date,
                         "current_nameservers": ns_str, "base_nameservers": base_ns,
                         "dns_provider": dns_prov, "dns_configured": 1 if ns_str else 0,
+                        "ns_locked": 1 if is_cf else 0,
                         "api_synced": 1, "last_sync_date": now_iso,
                     }
                     # Inherits archived prices/metadata if the domain was in the archive.

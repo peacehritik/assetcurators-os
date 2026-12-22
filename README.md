@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Python-3.12%2B-blue" alt="Python 3.12+">
   <img src="https://img.shields.io/badge/Flask-3.1-blue" alt="Flask 3.1">
   <img src="https://img.shields.io/badge/SQLite-WAL%20-%2037%20Tables-lightblue" alt="SQLite WAL - 37 Tables">
-  <img src="https://img.shields.io/badge/Tests-550%2B%20Passing-brightgreen" alt="Tests 550+ Passing">
+  <img src="https://img.shields.io/badge/Tests-611%20Passing-brightgreen" alt="Tests 611 Passing">
   <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-green" alt="License PolyForm Noncommercial 1.0.0">
   <img src="https://img.shields.io/badge/Docker-%26%20CapRover-0db7ed" alt="Docker and CapRover">
 </p>
@@ -47,15 +47,23 @@
   live-site protection: when a production Cloudflare site is detected the
   whole lander switcher is disabled (fail loud, zero writes).
 - **Sovereign White-Label Storefront, 0% commission.** Your own domain, your
-  own branding, Buy Now plus Lease-To-Own 6/12/24 month plans, served by the
-  standalone Redirect Engine container (port 8080) on your infrastructure.
+  own branding (with direct secure Logo &amp; Favicon upload and X/LinkedIn
+  header pills), all active domains in a clean 2-column storefront, Buy Now
+  plus Make an Offer flows, served by the standalone Redirect Engine
+  container (port 8080) on your infrastructure.
+- **What is new in v1.1.0.** CapRover v2 Auto-SSL &amp; native deployer
+  (`scripts/deploy_caprover.py`), 6-registrar default NS reset &amp;
+  parking-NS auto-heal, Diagnostic Engine V2, 2026 marketplace commissions
+  (Atom `standard` 0-credit default, Dynadot API3 native sync), optional
+  Cloudflare NS lock user choice, and WinO v2.1 auto-availability with
+  click-only Jev/DNRater evaluations.
 - **91-Tool AI Operations Agent.** Read-only tools run automatically; the 13
   high-risk actions require an explicit confirmation card. Bundled: Dual Mail
   (IMAP/SMTP webmail with SPF/DKIM/DMARC), TypeSafe Jev evaluations, DNRater
   (API / x402 / manual) and the WinO domain-news hunter.
 - **Hardened by default.** `enc:v3` secrets vault (HKDF-SHA256 + AAD),
   fail-closed anti-SSRF, constant-time CSRF, shared WAL rate-limit and login
-  lockout, 550+ deterministic tests, WCAG AA accessibility with a 0/0/0/0
+  lockout, 611 deterministic tests, WCAG AA accessibility with a 0/0/0/0
   A11y gate.
 
 ## Screenshots

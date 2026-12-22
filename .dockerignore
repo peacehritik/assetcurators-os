@@ -10,7 +10,6 @@ docs/
 logs/
 .ai_backups/
 .bridge_token
-.digestignore
 wino-domain-news/
 __pycache__/
 *.pyc
@@ -32,11 +31,8 @@ tests/
 run_tests.py
 *.ps1
 *.bat
-GEMINI.md
-.aidigestignore
 pyrightconfig.json
 crm_icon.ico
-scripts/_archive/
 *.pem
 *.key
 .ag_bridge_prompt_*.md

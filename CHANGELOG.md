@@ -5,6 +5,59 @@ All notable changes to AssetCurators OS are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-22
+
+### Added
+
+- **CapRover v2 Auto-SSL & deployer**: native CapRover v2 connector,
+  Settings card with SSL/auto-heal feedback, and
+  `scripts/deploy_caprover.py` tar-based deployment CLI (with
+  `--dry-run` support).
+- **6-registrar default NS reset & parking-NS auto-heal**: consistent
+  default nameserver reset across Spaceship, GoDaddy, Namecheap,
+  Dynadot, Porkbun and Unstoppable Domains, plus automatic parking-NS
+  cleanup and transient DNS retry.
+- **2026 Sovereign Lander & 2-column Storefront**: conversion redesign
+  displaying all active domains in a clean 2-column table (without
+  public Price column), X/LinkedIn social header pills (replacing the
+  "All domains" link), anti-autofill search guard, and Buy now / Make
+  an Offer flows only (LTO removed from public landers; `min_offer`
+  hidden publicly).
+- **Direct secure Logo & Favicon upload**: upload custom white-label
+  branding assets directly in Settings with validation and header logo
+  sizing fixes.
+- **Diagnostic Engine V2**: dual-protocol HTTPS+HTTP lander diagnostic
+  engine with CapRover/PurelyMail conflict detection, Spaceship For Sale
+  Page diagnostic, NS takeover preflight warnings and UI card.
+- **Optional Cloudflare `ns_locked` user choice**: opt-in toggle to
+  lock or unlock nameservers on Cloudflare-managed domains with safe
+  defaults and `HIGH_RISK_ACTIONS` confirmation guards in the AI
+  assistant.
+- **WinO v2.1 news pipeline**: hardened news ingestion eliminating bare
+  `.com` false positives, Combiner-style UX table, automatic domain
+  availability checks, and click-only Jev / DNRater triggers.
+
+### Changed
+
+- **2026 marketplace commissions & native API fixes**: synced 2026
+  commission labels, drift alerts and real sale commission tracking;
+  Atom `standard` listing default (0 AI credits) with HTTP 200 phantom
+  sync read-back guard, ghost purge and 30-day notice; Dynadot API3
+  native `set_for_sale`/`disable_for_sale` (`domains` +
+  `minimum_offer` + `category=other`), real `NameServerSettings`
+  parser, empty-zone guard and DNS limit deduplication/auto-heal.
+- **Lander-first unlist flow**: Afternic unlist follows lander-first
+  safety order with no premature DNS database writes, plus persistent
+  Unstoppable Domains TXT warnings.
+
+### Security
+
+- Secret query masking in logs and runtime terminal stream.
+- 5-minute sale polling hardening and Atom Premium NS lock protection.
+- No automatic retry on mutating GET requests.
+- Redacted private IP fixtures in tests and placeholder CapRover URL in
+  `.env.example`.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

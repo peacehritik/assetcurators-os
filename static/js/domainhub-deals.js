@@ -208,7 +208,7 @@
             window.showDhToast("A positive sale price is required.", true);
             return;
         }
-        var cv = window.prompt("Marketplace commission rate in % (e.g. 5 for SellerHub, 15 Afternic - empty = 0):", "5");
+        var cv = window.prompt("Marketplace commission rate in % (e.g. 10 for SellerHub, 15/20 Afternic - empty = 0):", "10");
         var comm = 0;
         if (cv !== null && cv.trim() !== "") {
             var cn = Number(cv);

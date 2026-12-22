@@ -68,6 +68,8 @@ ALL_CONNECTOR_ENV_KEYS: Tuple[str, ...] = (
     'PURELYMAIL_DKIM2_HOST', 'PURELYMAIL_DKIM2_VALUE',
     'PURELYMAIL_DKIM3_HOST', 'PURELYMAIL_DKIM3_VALUE',
     'PURELYMAIL_DMARC_HOST', 'PURELYMAIL_DMARC_VALUE',
+    # CapRover v2 API (App 2 Sovereign Lander custom domains + SSL)
+    'CAPROVER_URL', 'CAPROVER_PASSWORD', 'CAPROVER_LANDER_APP',
 )
 
 
@@ -195,6 +197,11 @@ CONFIG_SCHEMA: Dict[str, List[Dict[str, Any]]] = {
         {"key": "CUSTOM_IMAP_PASSWORD", "label": "Custom IMAP Password", "secret": True, "aliases": [], "placeholder": "IMAP app password (falls back to CUSTOM_SMTP_PASSWORD)"},
         {"key": "CUSTOM_IMAP_SENT_FOLDER", "label": "Custom IMAP Sent Folder", "secret": False, "aliases": [], "placeholder": "empty = auto-detect (Sent / Sent Items / Sent Messages / \\Sent)"},
         {"key": "CUSTOM_MAIL_ALLOW_LOCAL", "label": "Allow LAN / Local Mail Hosts (SSRF opt-in)", "secret": False, "aliases": [], "default": "0", "placeholder": "0 = public IPs only (fail-closed) | 1 = allow loopback/RFC1918 (169.254.0.0/16 stays blocked)"},
+    ],
+    "caprover": [
+        {"key": "CAPROVER_URL", "label": "CapRover Captain URL", "secret": False, "aliases": [], "placeholder": "https://captain.yourdomain.com"},
+        {"key": "CAPROVER_PASSWORD", "label": "CapRover Password", "secret": True, "aliases": [], "placeholder": "CapRover admin password"},
+        {"key": "CAPROVER_LANDER_APP", "label": "CapRover Lander App Name", "secret": False, "aliases": [], "default": "domain-lander-engine", "placeholder": "domain-lander-engine"},
     ],
 }
 
@@ -1709,7 +1716,7 @@ def run_tests() -> None:
         _saved_sk = os.environ.get("SECRET_KEY")
         try:
             os.environ["CRM_VPS_MODE"] = "1"
-            os.environ["SECRET_KEY"] = "selftest-vps-secret"
+            os.environ["SECRET_KEY"] = "0123456789abcdef" * 4
             before = local_content
             os.environ["SEDO_PARTNER_ID"] = "partner-abc-777"
             ns.save_ui_config(conn, {"SEDO_PARTNER_ID": "partner-abc-777"},

@@ -190,14 +190,15 @@
         { key: "purelymail", name: "13. PurelyMail API v0", env: "PURELYMAIL_API_KEY", canSync: true, syncType: "service", category: "infra" },
         { key: "custom_mail", name: "14. Custom SMTP/IMAP Mail (Zoho, Gmail, OVH...)", env: "CUSTOM_SMTP_* / CUSTOM_IMAP_* / MAIL_PROVIDER", canSync: false, category: "infra" },
         { key: "telegram", name: "15. Telegram Alert Bot", env: "TELEGRAM_BOT_TOKEN / CHAT_ID", canSync: false, category: "infra" },
-        { key: "ai_gemini", name: "16. Google Gemini AI", env: "GEMINI_API_KEY / GEMINI_MODEL", canSync: false, category: "ai" },
-        { key: "ai_openai", name: "17. OpenAI", env: "OPENAI_API_KEY / OPENAI_MODEL", canSync: false, category: "ai" },
-        { key: "ai_claude", name: "18. Anthropic Claude", env: "ANTHROPIC_API_KEY / ANTHROPIC_MODEL", canSync: false, category: "ai" },
-        { key: "ai_deepseek", name: "19. DeepSeek AI", env: "DEEPSEEK_API_KEY / DEEPSEEK_MODEL", canSync: false, category: "ai" },
-        { key: "ai_custom", name: "20. Custom AI (OpenAI-compatible)", env: "CUSTOM_AI_BASE_URL / API_KEY / MODEL", canSync: false, category: "ai" },
-        { key: "typesafe", name: "21. TypeSafe Jev System One", env: "TYPESAFE_API_KEY / TYPESAFE_MODEL", canSync: false, category: "ai" },
-        { key: "dnrater", name: "22. DNRater BIN Estimator", env: "DNRATER_API_KEY (30 coins/lookup)", canSync: false, category: "ai" },
-        { key: "wino_news", name: "23. Wino News Providers (5)", env: "MEDIASTACK / GNEWS / NEWSAPI / CURRENTS / NEWSDATA", canSync: false, category: "news" }
+        { key: "caprover", name: "16. CapRover v2 (Sovereign SSL)", env: "CAPROVER_URL / PASSWORD / LANDER_APP", canSync: false, category: "infra" },
+        { key: "ai_gemini", name: "17. Google Gemini AI", env: "GEMINI_API_KEY / GEMINI_MODEL", canSync: false, category: "ai" },
+        { key: "ai_openai", name: "18. OpenAI", env: "OPENAI_API_KEY / OPENAI_MODEL", canSync: false, category: "ai" },
+        { key: "ai_claude", name: "19. Anthropic Claude", env: "ANTHROPIC_API_KEY / ANTHROPIC_MODEL", canSync: false, category: "ai" },
+        { key: "ai_deepseek", name: "20. DeepSeek AI", env: "DEEPSEEK_API_KEY / DEEPSEEK_MODEL", canSync: false, category: "ai" },
+        { key: "ai_custom", name: "21. Custom AI (OpenAI-compatible)", env: "CUSTOM_AI_BASE_URL / API_KEY / MODEL", canSync: false, category: "ai" },
+        { key: "typesafe", name: "22. TypeSafe Jev System One", env: "TYPESAFE_API_KEY / TYPESAFE_MODEL", canSync: false, category: "ai" },
+        { key: "dnrater", name: "23. DNRater BIN Estimator", env: "DNRATER_API_KEY (30 coins/lookup)", canSync: false, category: "ai" },
+        { key: "wino_news", name: "24. Wino News Providers (5)", env: "MEDIASTACK / GNEWS / NEWSAPI / CURRENTS / NEWSDATA", canSync: false, category: "news" }
     ];
 
     /**
@@ -206,7 +207,7 @@
     var CONNECTOR_CATEGORIES = [
         { id: "registrars", title: "1. Domain Registrars", desc: "Account access & domain data (registration, renewal, NS)." },
         { id: "marketplaces", title: "2. Marketplaces & Sales Networks", desc: "Listing, pricing and sale detection across the networks." },
-        { id: "infra", title: "3. DNS, Catch-All Email & Alerts", desc: "Nameserver APIs, catch-all routing and Telegram notifications." },
+        { id: "infra", title: "3. DNS, CapRover, Catch-All Email & Alerts", desc: "Nameserver APIs, CapRover v2 Sovereign SSL, catch-all routing and Telegram notifications." },
         { id: "ai", title: "4. AI Models & Decision Engine", desc: "LLM providers, Custom AI (OpenAI-compatible) and TypeSafe Jev System One." },
         { id: "news", title: "5. World News APIs (Wino Hunter)", desc: "World news sources feeding the Wino domain trend hunter." }
     ];
@@ -229,6 +230,7 @@
         sedo: ["SEDO_USERNAME", "SEDO_PASSWORD", "SEDO_SIGN_KEY", "SEDO_PARTNER_ID", "SEDO_CAMPAIGN_ID"],
         dynadot_v2: ["DYNADOT_API_KEY", "Secret_Key_dynadot"],
         cloudflare: ["CF_API_TOKEN", "CF_ACCOUNT_ID"],
+        caprover: ["CAPROVER_URL", "CAPROVER_PASSWORD", "CAPROVER_LANDER_APP"],
         purelymail: ["PURELYMAIL_API_KEY", "PURELYMAIL_TARGET_EMAIL", "PURELYMAIL_OWNERSHIP_PROOF", "PURELYMAIL_MX_SERVER", "PURELYMAIL_SPF_VALUE", "PURELYMAIL_PUSH_DKIM_DMARC"],
         custom_mail: [
             "MAIL_PROVIDER",
@@ -1961,6 +1963,183 @@
         });
     }
 
+    var WL_UPLOADED_ASSETS = { logo: "", favicon: "" };
+    var WL_ALLOWED_MIMES = {
+        "image/png": "PNG",
+        "image/jpeg": "JPEG",
+        "image/webp": "WEBP",
+        "image/x-icon": "ICO",
+        "image/vnd.microsoft.icon": "ICO"
+    };
+
+    function _wlAssetConfig(kind) {
+        if (kind === "favicon") {
+            return {
+                kind: "favicon",
+                maxBytes: 128 * 1024,
+                maxLabel: "128 KB",
+                urlId: "wl-favicon-url",
+                fileId: "wl-favicon-file",
+                previewId: "wl-favicon-preview",
+                removeId: "wl-favicon-remove",
+                summaryId: "wl-favicon-summary",
+                defaultHint: "PNG, JPEG, WEBP, or ICO up to 128 KB, or paste an https:// URL."
+            };
+        }
+        return {
+            kind: "logo",
+            maxBytes: 256 * 1024,
+            maxLabel: "256 KB",
+            urlId: "wl-logo-url",
+            fileId: "wl-logo-file",
+            previewId: "wl-logo-preview",
+            removeId: "wl-logo-remove",
+            summaryId: "wl-logo-summary",
+            defaultHint: "PNG, JPEG, WEBP, or ICO up to 256 KB, or paste an https:// URL."
+        };
+    }
+
+    function _wlFormatDataSummary(dataUri, fileName) {
+        var m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUri || "");
+        if (!m) return "Uploaded image ready to save";
+        var mime = m[1].toLowerCase();
+        var b64 = m[2];
+        var pad = b64.endsWith("==") ? 2 : (b64.endsWith("=") ? 1 : 0);
+        var bytes = Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
+        var kb = (Math.max(102, bytes) / 1024).toFixed(1);
+        var fmt = WL_ALLOWED_MIMES[mime] || mime.replace("image/", "").toUpperCase();
+        return (fileName ? ("Uploaded: " + fileName) : "Uploaded image") + " (" + fmt + ", " + kb + " KB)";
+    }
+
+    function _wlApplyAssetState(kind, rawValue, fileName) {
+        var cfg = _wlAssetConfig(kind);
+        var urlEl = document.getElementById(cfg.urlId);
+        var previewEl = document.getElementById(cfg.previewId);
+        var removeBtn = document.getElementById(cfg.removeId);
+        var summaryEl = document.getElementById(cfg.summaryId);
+        var val = (rawValue || "").trim();
+
+        if (/^data:image\//i.test(val)) {
+            WL_UPLOADED_ASSETS[cfg.kind] = val;
+            if (urlEl) urlEl.value = "";
+            if (previewEl) {
+                previewEl.src = val;
+                previewEl.style.display = "block";
+            }
+            if (removeBtn) removeBtn.style.display = "inline-flex";
+            if (summaryEl) {
+                summaryEl.textContent = _wlFormatDataSummary(val, fileName);
+                summaryEl.style.color = "var(--dh-emerald-600)";
+            }
+            return;
+        }
+
+        WL_UPLOADED_ASSETS[cfg.kind] = "";
+        if (urlEl && urlEl.value.trim() !== val) urlEl.value = val;
+        if (/^https?:\/\/[^\s]+$/i.test(val)) {
+            if (previewEl) {
+                previewEl.src = val;
+                previewEl.style.display = "block";
+            }
+            if (removeBtn) removeBtn.style.display = "inline-flex";
+            if (summaryEl) {
+                summaryEl.textContent = "External URL active";
+                summaryEl.style.color = "var(--dh-text-secondary)";
+            }
+        } else {
+            if (previewEl) {
+                previewEl.removeAttribute("src");
+                previewEl.style.display = "none";
+            }
+            if (removeBtn) removeBtn.style.display = "none";
+            if (summaryEl) {
+                summaryEl.textContent = cfg.defaultHint;
+                summaryEl.style.color = "var(--dh-text-muted)";
+            }
+        }
+    }
+
+    window.clearWhiteLabelAsset = function (kind) {
+        var cfg = _wlAssetConfig(kind);
+        var fileEl = document.getElementById(cfg.fileId);
+        var urlEl = document.getElementById(cfg.urlId);
+        if (fileEl) fileEl.value = "";
+        if (urlEl) urlEl.value = "";
+        _wlApplyAssetState(cfg.kind, "");
+    };
+
+    function bindWlAssetInputs() {
+        if (window._wlAssetsBound) return;
+        window._wlAssetsBound = true;
+        ["logo", "favicon"].forEach(function (kind) {
+            var cfg = _wlAssetConfig(kind);
+            var fileEl = document.getElementById(cfg.fileId);
+            var urlEl = document.getElementById(cfg.urlId);
+            if (fileEl) {
+                fileEl.addEventListener("change", function () {
+                    var file = fileEl.files && fileEl.files[0];
+                    if (!file) return;
+                    var statusEl = document.getElementById("wl-save-status");
+                    var ftype = String(file.type || "").toLowerCase().trim();
+                    var fname = String(file.name || "");
+                    if (!ftype && /\.ico$/i.test(fname)) ftype = "image/x-icon";
+
+                    if (ftype === "image/svg+xml" || /\.svg$/i.test(fname)) {
+                        fileEl.value = "";
+                        var svgMsg = "SVG files are blocked for security reasons. Use PNG, JPEG, WEBP, or ICO.";
+                        if (statusEl) statusEl.innerHTML = '<span style="color:#e53e3e;">' + escapeHtml(svgMsg) + '</span>';
+                        window.showDhToast(svgMsg, true);
+                        return;
+                    }
+                    if (!WL_ALLOWED_MIMES[ftype]) {
+                        fileEl.value = "";
+                        var mimeMsg = "Unsupported image format. Allowed: PNG, JPEG, WEBP, or ICO.";
+                        if (statusEl) statusEl.innerHTML = '<span style="color:#e53e3e;">' + escapeHtml(mimeMsg) + '</span>';
+                        window.showDhToast(mimeMsg, true);
+                        return;
+                    }
+                    if (file.size > cfg.maxBytes) {
+                        fileEl.value = "";
+                        var sizeMsg = "Image exceeds " + cfg.maxLabel + " limit for " + cfg.kind + ".";
+                        if (statusEl) statusEl.innerHTML = '<span style="color:#e53e3e;">' + escapeHtml(sizeMsg) + '</span>';
+                        window.showDhToast(sizeMsg, true);
+                        return;
+                    }
+
+                    var reader = new FileReader();
+                    reader.onload = function () {
+                        var dataUrl = String(reader.result || "");
+                        if (ftype === "image/x-icon") {
+                            dataUrl = dataUrl.replace(/^data:(?:application\/octet-stream)?;base64,/i, "data:image/x-icon;base64,");
+                        }
+                        if (!/^data:image\/(?:png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl)) {
+                            fileEl.value = "";
+                            var badMsg = "Invalid image file encoding.";
+                            if (statusEl) statusEl.innerHTML = '<span style="color:#e53e3e;">' + escapeHtml(badMsg) + '</span>';
+                            window.showDhToast(badMsg, true);
+                            return;
+                        }
+                        if (statusEl) statusEl.innerHTML = "";
+                        _wlApplyAssetState(cfg.kind, dataUrl, fname);
+                    };
+                    reader.onerror = function () {
+                        fileEl.value = "";
+                        var readMsg = "Failed to read the selected image file.";
+                        if (statusEl) statusEl.innerHTML = '<span style="color:#e53e3e;">' + escapeHtml(readMsg) + '</span>';
+                        window.showDhToast(readMsg, true);
+                    };
+                    reader.readAsDataURL(file);
+                });
+            }
+            if (urlEl) {
+                urlEl.addEventListener("input", function () {
+                    if (fileEl) fileEl.value = "";
+                    _wlApplyAssetState(cfg.kind, urlEl.value);
+                });
+            }
+        });
+    }
+
     /**
      * Phase 7: load the white-label charter + the sovereign lander domains
      */
@@ -1976,8 +2155,8 @@
                 };
                 setVal("wl-brand-name", s.brand_name);
                 setVal("wl-tagline", s.tagline);
-                setVal("wl-logo-url", s.logo_url);
-                setVal("wl-favicon-url", s.favicon_url);
+                _wlApplyAssetState("logo", s.logo_url || "");
+                _wlApplyAssetState("favicon", s.favicon_url || "");
                 setVal("wl-storefront-domain", s.storefront_domain);
                 setVal("wl-vps-ip", s.vps_ip);
                 var vpsEl = document.getElementById("wl-vps-ip");
@@ -1998,6 +2177,8 @@
                 }
                 setVal("wl-tracker-id", s.tracker_id);
                 setVal("wl-footer", s.footer);
+                setVal("wl-x-url", s.x_url);
+                setVal("wl-linkedin-url", s.linkedin_url);
                 var colHex = s.accent_color || "#10b981";
                 setVal("wl-accent-color", colHex);
                 setVal("wl-accent-color-hex", colHex);
@@ -2006,6 +2187,7 @@
                 var sp = document.getElementById("wl-show-price");
                 if (sp) sp.checked = (s.show_price === "1");
                 bindWlAccentInputs();
+                bindWlAssetInputs();
 
                 var rows = d.sovereign_domains || [];
                 if (!rows.length) {
@@ -2030,17 +2212,21 @@
      */
     window.saveWhiteLabelSettings = function () {
         var statusEl = document.getElementById("wl-save-status");
+        var logoUrlEl = document.getElementById("wl-logo-url");
+        var faviconUrlEl = document.getElementById("wl-favicon-url");
         var payload = {
             brand_name: document.getElementById("wl-brand-name").value,
             tagline: document.getElementById("wl-tagline").value,
-            logo_url: document.getElementById("wl-logo-url").value,
-            favicon_url: document.getElementById("wl-favicon-url").value,
+            logo_url: WL_UPLOADED_ASSETS.logo || (logoUrlEl ? logoUrlEl.value.trim() : ""),
+            favicon_url: WL_UPLOADED_ASSETS.favicon || (faviconUrlEl ? faviconUrlEl.value.trim() : ""),
             accent_color: document.getElementById("wl-accent-color-hex").value,
             show_price: document.getElementById("wl-show-price").checked ? "1" : "0",
             storefront_domain: document.getElementById("wl-storefront-domain").value,
             tracker_provider: document.getElementById("wl-tracker-provider").value,
             tracker_id: document.getElementById("wl-tracker-id").value,
-            footer: document.getElementById("wl-footer").value
+            footer: document.getElementById("wl-footer").value,
+            x_url: (document.getElementById("wl-x-url") || { value: "" }).value.trim(),
+            linkedin_url: (document.getElementById("wl-linkedin-url") || { value: "" }).value.trim()
         };
         var vpsInput = document.getElementById("wl-vps-ip");
         if (vpsInput) {

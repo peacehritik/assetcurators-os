@@ -12,12 +12,105 @@ Docs: https://www.atom.com/api-docs/
 """
 
 import os
+import re
 import time
+import html as html_lib
 from datetime import datetime
 
 import requests
 
 USER_AGENT = "DomainPortfolioCRM/1.0"
+
+
+def _sanitize_error_text(text):
+    """Masks sensitive query-param secrets in exception/error strings."""
+    if text is None:
+        return ""
+    t = text if isinstance(text, str) else str(text)
+    if not t:
+        return t
+    t = re.sub(r'(?i)\bapi_token=[^&\s"\']+', 'api_token=***', t)
+    t = re.sub(r'(?i)\buser_id=[^&\s"\']+', 'user_id=***', t)
+    t = re.sub(r'(?i)\bapikey=[^&\s"\']+', 'apikey=***', t)
+    t = re.sub(r'(?i)\bapi_key=[^&\s"\']+', 'api_key=***', t)
+    t = re.sub(r'(?i)\bsignkey=[^&\s"\']+', 'signkey=***', t)
+    t = re.sub(r'(?i)\bpassword=[^&\s"\']+', 'password=***', t)
+    t = re.sub(r'(?i)\bsecret=[^&\s"\']+', 'secret=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])token=[^&\s"\']+', 'token=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])key=[^&\s"\']+', 'key=***', t)
+    return t
+
+
+_ATOM_ERR_KEYWORDS = (
+    "wrong domain", "not found", "invalid", "does not exist",
+    "cannot", "can't", "unable", "failed", "fail", "error",
+    "rejected", "not eligible", "not supported", "not allowed",
+    "already", "exist", "permission", "unauthorized", "forbidden",
+    "minimum", "notice", "limit", "required", "missing",
+    "must be", "too low", "too high", "blocked", "denied", "500",
+    "credit", "credits", "coin", "coins", "insufficient", "balance",
+)
+_ATOM_OK_KEYWORDS = (
+    "added", "updated", "success", "submitted", "removed",
+    "deleted", "verified", "applied", "assigned", "listed",
+    "created", "saved", "ok",
+)
+
+
+_ATOM_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_ATOM_BR_TAG_RE = re.compile(r"(?i)<\s*br\s*/?\s*>")
+_ATOM_WS_RE = re.compile(r"\s+")
+
+
+def _clean_atom_error_text(text):
+    """Strips HTML tags (e.g. '<br/>', '<p>') and normalizes whitespace for UI-safe errors."""
+    if text is None:
+        return ""
+    t = str(text)
+    t = _ATOM_BR_TAG_RE.sub(" ", t)
+    t = _ATOM_HTML_TAG_RE.sub(" ", t)
+    t = html_lib.unescape(t)
+    return _ATOM_WS_RE.sub(" ", t).strip()
+
+
+def extract_atom_payload_error(data):
+    """Returns non-empty error string if an HTTP 200 Atom JSON payload signals an error.
+
+    HTML tags ('<br/>', '<br>', '<p>', ...) are stripped and whitespace is normalized
+    so the UI never renders raw HTML markup.
+    """
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if err:
+        if isinstance(err, bool):
+            return _clean_atom_error_text(data.get("message") or data.get("msg") or "Atom API error")
+        return _clean_atom_error_text(err)
+    errs = data.get("errors")
+    if errs:
+        return _clean_atom_error_text(errs)
+    if data.get("success") is False:
+        return _clean_atom_error_text(data.get("message") or data.get("msg") or "Atom request unsuccessful")
+    status_raw = data.get("status")
+    status_low = str(status_raw or "").strip().lower()
+    if status_low in ("error", "fail", "failed", "false", "rejected", "denied"):
+        return _clean_atom_error_text(data.get("message") or data.get("msg") or f"Atom status={status_raw}")
+    msg = _clean_atom_error_text(data.get("message") or data.get("msg") or "")
+    has_listing = bool(
+        data.get("id") or data.get("domain_name") or data.get("domains")
+        or data.get("sales") or data.get("categories") or data.get("data")
+    )
+    is_explicit_ok = (data.get("success") is True) or (
+        status_low in ("ok", "success", "approved", "active", "pending", "submitted", "seller approved")
+    )
+    if msg and not has_listing and not is_explicit_ok:
+        low = msg.lower()
+        if any(kw in low for kw in _ATOM_ERR_KEYWORDS):
+            return msg
+        if set(data.keys()) <= {"message", "msg", "code", "status_code"}:
+            if not any(kw in low for kw in _ATOM_OK_KEYWORDS):
+                return msg
+    return ""
 
 
 def parse_atom_date(s):
@@ -110,32 +203,48 @@ class AtomClient:
             p.update({k: v for k, v in extra.items() if v is not None})
         return p
 
-    def _request(self, path, params=None, timeout=30, method="GET"):
+    def _request(self, path, params=None, timeout=30, method="GET", mutating=False, query_params=None):
         url = f"{self.api_base}{path}"
         last_err = None
         m = str(method or "GET").strip().upper()
-        for attempt in range(3):
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        if mutating:
+            headers["Cache-Control"] = "no-store"
+        max_attempts = 1 if mutating else 3
+        for attempt in range(max_attempts):
             try:
                 if m == "POST":
-                    form_data = {k: v for k, v in (params or {}).items() if v is not None}
-                    r = requests.post(
-                        url, params=self._params(), data=form_data,
-                        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-                        timeout=timeout
-                    )
+                    if query_params is not None:
+                        r = requests.post(
+                            url, params=self._params(query_params),
+                            headers=headers,
+                            timeout=timeout
+                        )
+                    else:
+                        form_data = {k: v for k, v in (params or {}).items() if v is not None}
+                        r = requests.post(
+                            url, params=self._params(), data=form_data,
+                            headers=headers,
+                            timeout=timeout
+                        )
                 else:
                     r = requests.get(
                         url, params=self._params(params),
-                        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+                        headers=headers,
                         timeout=timeout
                     )
             except requests.exceptions.RequestException as e:
-                last_err = str(e)
-                if attempt < 2:
+                safe_err = _sanitize_error_text(e)
+                last_err = safe_err
+                if mutating:
+                    raise RuntimeError(
+                        f"Atom: mutating request failed (no blind retry): {safe_err}"
+                    ) from None
+                if attempt < max_attempts - 1:
                     time.sleep(2 * (attempt + 1))
                     continue
-                raise RuntimeError(f"Atom: request impossible after 3 attempts ({e})") from e
-            if r.status_code == 429 and attempt < 2:
+                raise RuntimeError(f"Atom: request impossible after 3 attempts ({safe_err})") from None
+            if r.status_code == 429 and not mutating and attempt < max_attempts - 1:
                 try:
                     wait = int(r.headers.get("Retry-After") or "5")
                 except ValueError:
@@ -149,12 +258,21 @@ class AtomClient:
                     msg = err.get("message") or err.get("error") or (r.text or "")[:300]
                 except Exception:
                     msg = (r.text or "")[:300]
-                raise RuntimeError(f"Atom {r.status_code}: {msg}")
+                raise RuntimeError(f"Atom {r.status_code}: {_sanitize_error_text(msg)}")
             try:
-                return r.json()
+                parsed = r.json()
             except ValueError:
-                return {"raw": r.text[:500]}
-        raise RuntimeError(f"Atom: {last_err} (rate limit persisting)")
+                raw_txt = _sanitize_error_text((r.text or "")[:500])
+                if mutating:
+                    raise RuntimeError(f"Atom API non-JSON response: {raw_txt[:200]}") from None
+                return {"raw": raw_txt}
+            err_msg = extract_atom_payload_error(parsed)
+            if err_msg:
+                raise RuntimeError(f"Atom API error: {_sanitize_error_text(err_msg)}")
+            if mutating and isinstance(parsed, dict) and not parsed:
+                raise RuntimeError("Atom API error: empty response")
+            return parsed
+        raise RuntimeError(f"Atom: {_sanitize_error_text(last_err)} (rate limit persisting)")
 
     # ---------------- Status ----------------
 
@@ -211,7 +329,10 @@ class AtomClient:
         except Exception:
             details = None
         if not details:
-            details = self.get_domain_details(clean)
+            try:
+                details = self.get_domain_details(clean)
+            except Exception:
+                details = None
         return normalize_atom_listing(details) if details else {"domain_name": clean}
 
     def verify_dns(self, name):
@@ -247,7 +368,7 @@ class AtomClient:
     # ---------------- Writes: listings, discounts, categories & descriptions ----------------
 
     def add_domain(self, name, price, domain_type="standard", description=None, category=None):
-        """GET /add-domain -> adds a domain on Atom."""
+        """GET /add-domain -> adds a domain on Atom (official OpenAPI query params only)."""
         if domain_type not in self.LISTING_TYPES:
             raise ValueError(f"invalid domain_type: {domain_type} (standard | premium | geo)")
         params = {
@@ -255,18 +376,14 @@ class AtomClient:
             "price": _price_str(price),
             "domain_type": domain_type,
         }
-        if description:
-            params["description"] = str(description)[:1000]
-        if category:
-            params["primary_category"] = str(category).strip()
-        return self._request("/add-domain", params=params)
+        return self._request("/add-domain", params=params, mutating=True)
 
     def update_selling_price(self, name, price):
         """GET /update-selling-price -> updates the selling price on Atom."""
         return self._request("/update-selling-price", params={
             "domain_name": str(name).strip().lower(),
             "selling_price": _price_str(price),
-        })
+        }, mutating=True)
 
     def add_discount(self, name, discount_percentage=None, discounted_price=None):
         """GET /add-discount -> applies a promotional discount on an Atom domain."""
@@ -279,7 +396,7 @@ class AtomClient:
             params["discount"] = str(pct)
         else:
             raise ValueError("discount_percentage or discounted_price is required")
-        return self._request("/add-discount", params=params)
+        return self._request("/add-discount", params=params, mutating=True)
 
     def assign_primary_category(self, name, category_name):
         """GET /assign-primary-category -> assigns the Atom primary category."""
@@ -289,8 +406,8 @@ class AtomClient:
             raise ValueError("category_name is required")
         return self._request("/assign-primary-category", params={
             "domain_name": clean,
-            "primary_category": cat,
-        })
+            "category_name": cat,
+        }, mutating=True)
 
     def update_description(self, name, description, sub_title=None):
         """POST /update-description -> updates the marketing description of the domain on Atom."""
@@ -298,11 +415,9 @@ class AtomClient:
         desc = str(description or "").strip()[:1500]
         if not desc:
             raise ValueError("description is required")
-        params = {"domain_name": clean, "description": desc}
-        if sub_title:
-            params["sub_title"] = str(sub_title).strip()[:200]
-        return self._request("/update-description", params=params, method="POST")
+        q_params = {"domain_name": clean, "domain_description": desc}
+        return self._request("/update-description", query_params=q_params, method="POST", mutating=True)
 
     def remove_domain(self, name):
         """GET /remove-domain -> removes a Standard listing from Atom."""
-        return self._request("/remove-domain", params={"domain_name": str(name).strip().lower()})
+        return self._request("/remove-domain", params={"domain_name": str(name).strip().lower()}, mutating=True)

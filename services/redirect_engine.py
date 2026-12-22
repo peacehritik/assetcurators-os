@@ -18,6 +18,8 @@ import json
 import math
 import re
 import time
+import base64
+import binascii
 import signal
 import sqlite3
 import threading
@@ -335,6 +337,8 @@ WHITE_LABEL_KEYS = (
     ('white_label_tracker_provider', ''),
     ('white_label_tracker_id', ''),
     ('white_label_footer', ''),
+    ('white_label_x_url', ''),
+    ('white_label_linkedin_url', ''),
 )
 
 
@@ -347,6 +351,87 @@ def _safe_http_url(raw_url):
     if parsed.scheme in ("http", "https") and parsed.netloc:
         return val
     return ""
+
+
+ALLOWED_BRAND_IMAGE_MIMES = frozenset((
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+))
+BRAND_LOGO_MAX_BYTES = 256 * 1024
+BRAND_FAVICON_MAX_BYTES = 128 * 1024
+_DATA_IMAGE_RE = re.compile(r'^data:(image/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$', re.IGNORECASE)
+
+
+def _match_image_magic(mime, raw_bytes):
+    """Checks decoded image magic bytes against the declared MIME type."""
+    if not raw_bytes:
+        return False
+    if mime == 'image/png':
+        return raw_bytes.startswith(b'\x89PNG\r\n\x1a\n')
+    if mime == 'image/jpeg':
+        return raw_bytes.startswith(b'\xff\xd8\xff')
+    if mime == 'image/webp':
+        return len(raw_bytes) >= 12 and raw_bytes[:4] == b'RIFF' and raw_bytes[8:12] == b'WEBP'
+    if mime in ('image/x-icon', 'image/vnd.microsoft.icon'):
+        return len(raw_bytes) >= 6 and raw_bytes[:4] == b'\x00\x00\x01\x00'
+    return False
+
+
+def decode_validated_brand_data_uri(raw_val, max_bytes=BRAND_LOGO_MAX_BYTES):
+    """Validates and decodes a base64 image data URI against strict MIME, size, and magic bytes.
+    Returns (mime, raw_bytes, normalized_data_uri) or raises ValueError."""
+    if not isinstance(raw_val, str):
+        raise ValueError('Image data URI must be a string')
+    if '\r' in raw_val or '\n' in raw_val:
+        raise ValueError('Control characters are not allowed in image data URI')
+    val = raw_val.strip()
+    if not val:
+        raise ValueError('Empty image data URI')
+    m = _DATA_IMAGE_RE.fullmatch(val)
+    if not m:
+        low = val.lower()
+        if low.startswith('data:image/svg+xml'):
+            raise ValueError('SVG data URIs are not allowed for security reasons')
+        raise ValueError('Invalid base64 image data URI format')
+    mime = m.group(1).lower()
+    b64_part = m.group(2)
+    if mime == 'image/svg+xml':
+        raise ValueError('SVG data URIs are not allowed for security reasons')
+    if mime not in ALLOWED_BRAND_IMAGE_MIMES:
+        raise ValueError('Unsupported image MIME type: %s' % mime)
+    limit = int(max_bytes)
+    max_b64_len = ((limit + 2) // 3) * 4 + 4
+    if len(b64_part) > max_b64_len:
+        raise ValueError('Image exceeds maximum decoded size of %d bytes' % limit)
+    try:
+        raw_bytes = base64.b64decode(b64_part, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError('Invalid base64 image payload')
+    if not raw_bytes:
+        raise ValueError('Decoded image payload is empty')
+    if len(raw_bytes) > limit:
+        raise ValueError('Image exceeds maximum decoded size of %d bytes' % limit)
+    if not _match_image_magic(mime, raw_bytes):
+        raise ValueError('Image file signature does not match declared MIME type (%s)' % mime)
+    normalized = 'data:%s;base64,%s' % (mime, base64.b64encode(raw_bytes).decode('ascii'))
+    return mime, raw_bytes, normalized
+
+
+def _safe_brand_asset_url(raw_url, max_bytes=BRAND_LOGO_MAX_BYTES):
+    """Allows clean http(s) URLs or validated raster/icon data URIs (never SVG)."""
+    val = str(raw_url or "").replace("\r", "").replace("\n", "").strip()
+    if not val:
+        return ""
+    if val.lower().startswith("data:"):
+        try:
+            _, _, normalized = decode_validated_brand_data_uri(val, max_bytes=max_bytes)
+            return normalized
+        except ValueError:
+            return ""
+    return _safe_http_url(val)
 
 
 def _hex_to_rgb(hex_color):
@@ -473,61 +558,88 @@ def _load_favicon_ico_bytes():
 
 
 _LANDER_CSS = """
-:root{--accent:__ACCENT__;--accent-fg:__ACCENT_FG__;--accent-ink:__ACCENT_INK__;--accent-soft:__ACCENT_SOFT__;--accent-bd:__ACCENT_BD__;--bg:#f6f8fb;--surface:#fbfcfe;--surface-2:#eef2f7;--border:#d5dfea;--control-bd:#64748b;--ink:#0f172a;--ink-muted:#475569;--ok-bg:#ecfdf5;--ok-ink:#065f46;--ok-bd:#6ee7b7;--err-bg:#fef2f2;--err-ink:#991b1b;--err-bd:#fca5a5}
+:root{--accent:__ACCENT__;--accent-fg:__ACCENT_FG__;--accent-ink:__ACCENT_INK__;--accent-soft:__ACCENT_SOFT__;--accent-bd:__ACCENT_BD__;--bg:#f4f6fb;--surface:#ffffff;--surface-2:#eef2f7;--border:#dce3ee;--control-bd:#64748b;--ink:#0f172a;--ink-muted:#475569;--hero-bg-1:#080d26;--hero-bg-2:#131c54;--hero-ink:#f8fafc;--hero-muted:#cbd5e1;--hero-kicker:#a5b4fc;--hero-label:#a8b8d0;--ok-bg:#ecfdf5;--ok-ink:#065f46;--ok-bd:#6ee7b7;--err-bg:#fef2f2;--err-ink:#991b1b;--err-bd:#fca5a5}
 *,*::before,*::after{box-sizing:border-box}
 html,body{max-width:100%;overflow-x:hidden}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
 ::selection{background:var(--accent-soft);color:var(--ink)}
 input,textarea,select{caret-color:var(--accent-ink);font-family:inherit;font-size:16px;line-height:1.45}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px}
+.hero-stage a:focus-visible,.hero-stage button:focus-visible{outline:2px solid #a5b4fc;outline-offset:2px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
-.site-header{background:var(--surface);border-bottom:1px solid var(--border);padding:16px 20px}
+.hero-stage{position:relative;overflow:hidden;background:linear-gradient(155deg,var(--hero-bg-1) 0%,#0e1640 52%,var(--hero-bg-2) 100%);color:var(--hero-ink)}
+.hero-arcs{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:0}
+.hero-arcs svg{width:100%;height:100%;display:block}
+.site-header{position:relative;z-index:1;border-bottom:1px solid rgba(255,255,255,0.11);padding:14px 20px}
 .header-inner{max-width:1120px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.brand-link{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:700;font-size:15px;letter-spacing:-0.01em;min-height:44px}
-header img.logo{height:30px;max-width:160px;object-fit:contain;display:block}
-.header-meta{font-size:13px;color:var(--ink-muted);font-weight:500}
-main{max-width:1120px;margin:0 auto;padding:28px 20px 48px}
-.preview-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--surface-2);color:var(--ink);border:1px solid var(--control-bd);padding:12px 16px;border-radius:10px;font-size:14px;margin-bottom:24px}
-.preview-badge{display:inline-block;background:var(--ink);color:#f8fafc;font-size:12px;font-weight:700;padding:3px 9px;border-radius:6px;margin-right:8px}
-.preview-back{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--control-bd);background:var(--surface);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),border-color 160ms cubic-bezier(0.22,1,0.36,1)}
-.preview-back:hover{background:var(--surface-2)}
-.lander-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.85fr);gap:28px;align-items:start}
-.hero-panel,.deal-panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px;min-width:0}
-h1{font-size:clamp(28px,4.5vw,44px);line-height:1.14;font-weight:800;letter-spacing:-0.025em;margin:0 0 12px;overflow-wrap:anywhere;word-break:break-word;text-wrap:balance;color:var(--ink)}
+.brand-wrap{display:inline-flex;align-items:center;gap:12px;min-width:0;min-height:44px;color:#f8fafc;font-weight:700;font-size:17px;letter-spacing:-0.01em}
+.brand-wrap > span{min-width:0;overflow-wrap:anywhere}
+.brand-mark{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;border-radius:9px;overflow:hidden}
+.brand-mark svg{width:40px;height:40px;display:block}
+header img.logo{display:block;height:44px;width:auto;max-width:180px;object-fit:contain;border-radius:8px;flex-shrink:0}
+.header-meta{font-size:13px;color:var(--hero-muted);font-weight:500}
+.header-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;min-width:0}
+.social-pill{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:8px 15px;border-radius:999px;border:1px solid rgba(255,255,255,0.24);background:rgba(255,255,255,0.12);color:#f8fafc;text-decoration:none;font-size:13.5px;font-weight:700;line-height:1;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),border-color 160ms cubic-bezier(0.22,1,0.36,1)}
+.social-pill:hover{background:rgba(255,255,255,0.20);border-color:rgba(255,255,255,0.44)}
+.social-pill svg{display:block;width:16px;height:16px;flex-shrink:0}
+main.lander-main{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:36px 20px 56px}
+.preview-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:rgba(255,255,255,0.10);color:#f8fafc;border:1px solid rgba(255,255,255,0.24);padding:12px 16px;border-radius:12px;font-size:14px;margin-bottom:28px}
+.preview-badge{display:inline-block;background:#f8fafc;color:#080d26;font-size:12px;font-weight:700;padding:3px 9px;border-radius:6px;margin-right:8px}
+.preview-back{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:#ffffff;color:#0f172a;text-decoration:none;font-weight:700;font-size:14px;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),opacity 160ms cubic-bezier(0.22,1,0.36,1)}
+.preview-back:hover{opacity:0.92}
+.lander-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,0.88fr);gap:36px;align-items:start}
+.hero-panel{padding:8px 0;min-width:0}
+.hero-kicker{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.10em;color:var(--hero-kicker);margin:0 0 10px}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.12;font-weight:800;letter-spacing:-0.028em;margin:0 0 14px;overflow-wrap:anywhere;word-break:break-word;text-wrap:balance;color:#f8fafc}
 h2{font-size:18px;line-height:1.3;font-weight:700;margin:24px 0 10px;color:var(--ink)}
-.tagline{color:var(--ink-muted);font-size:16px;line-height:1.6;max-width:60ch;margin:0 0 24px;text-wrap:pretty}
-.trust-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 0;padding:0;list-style:none}
-.trust-item{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;align-items:flex-start;gap:10px;min-width:0}
-.trust-icon{flex-shrink:0;color:var(--accent-ink);margin-top:2px}
-.trust-title{font-size:13.5px;font-weight:700;color:var(--ink);line-height:1.3}
-.trust-desc{font-size:12.5px;color:var(--ink-muted);line-height:1.4;margin-top:2px}
-.facts-list{margin:20px 0 0;padding:16px 0 0;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.tagline{color:var(--hero-muted);font-size:16px;line-height:1.6;max-width:56ch;margin:0 0 24px;text-wrap:pretty}
+.hero-checks{list-style:none;margin:0 0 28px;padding:0;display:grid;gap:10px}
+.hero-checks li{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:500;color:#f1f5f9;line-height:1.4}
+.check-icon{flex-shrink:0;color:#6ee7b7}
+.facts-list{margin:0;padding:20px 0 0;border-top:1px solid rgba(255,255,255,0.14);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px}
 .fact-row{min-width:0}
-.fact-label{font-size:12px;font-weight:600;color:var(--ink-muted);text-transform:uppercase;letter-spacing:0.04em}
-.fact-val{font-size:14.5px;font-weight:600;color:var(--ink);margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fact-label{font-size:11.5px;font-weight:600;color:var(--hero-label);text-transform:uppercase;letter-spacing:0.06em}
+.fact-val{font-size:14.5px;font-weight:600;color:#f8fafc;margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 dl.facts-list dd{margin:0;}
-.price-box{padding-bottom:18px;border-bottom:1px solid var(--border)}
+.deal-panel{background:var(--surface);color:var(--ink);border-radius:18px;padding:28px;box-shadow:0 24px 60px rgba(8,13,38,0.34);min-width:0}
+.card-kicker{font-size:12px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-muted);margin:0 0 16px}
+.price-box{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--border)}
 .price-label{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-muted);margin-bottom:4px}
-.price-amount{font-size:clamp(28px,4vw,36px);font-weight:800;letter-spacing:-0.02em;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.15}
+.price-amount{font-size:clamp(26px,3.6vw,34px);font-weight:800;letter-spacing:-0.02em;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.15}
 .price-sub{font-size:13.5px;color:var(--ink-muted);margin-top:6px;font-variant-numeric:tabular-nums}
-.purchase-options{display:grid;gap:12px;margin-top:18px}
-button.primary,.btn-primary{width:100%;min-height:48px;background:var(--accent);border:1px solid transparent;color:var(--accent-fg);font-weight:700;font-size:16px;padding:12px 20px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform 160ms cubic-bezier(0.22,1,0.36,1),opacity 160ms cubic-bezier(0.22,1,0.36,1)}
+.acq-radios{display:grid;gap:10px}
+.acq-opt{position:relative;display:flex;align-items:flex-start;gap:12px;padding:14px 16px;min-height:56px;border-radius:12px;border:1.5px solid #cbd5e1;background:var(--surface);cursor:pointer;transition:border-color 160ms cubic-bezier(0.22,1,0.36,1),background-color 160ms cubic-bezier(0.22,1,0.36,1)}
+.acq-opt:hover{border-color:var(--control-bd)}
+.acq-opt.is-selected{border-color:var(--accent-ink);background:var(--accent-soft)}
+.acq-radio-input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.acq-radio-dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--control-bd);background:#ffffff;flex-shrink:0;margin-top:2px;display:inline-flex;align-items:center;justify-content:center;transition:border-color 160ms cubic-bezier(0.22,1,0.36,1)}
+.acq-radio-dot::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent-ink);transform:scale(0);transition:transform 160ms cubic-bezier(0.22,1,0.36,1)}
+.acq-opt.is-selected .acq-radio-dot{border-color:var(--accent-ink)}
+.acq-opt.is-selected .acq-radio-dot::after{transform:scale(1)}
+.acq-radio-input:focus-visible + .acq-radio-dot{outline:2px solid var(--accent-ink);outline-offset:2px}
+.acq-opt-body{flex:1;min-width:0}
+.acq-opt-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.acq-opt-title{font-size:15px;font-weight:700;color:var(--ink)}
+.acq-opt-price{font-size:18px;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.acq-curr{font-size:12px;font-weight:700;color:var(--ink-muted)}
+.acq-opt-badge{font-size:12.5px;font-weight:700;color:var(--accent-ink);white-space:nowrap}
+.acq-opt-sub{display:block;font-size:13px;color:var(--ink-muted);margin-top:3px;line-height:1.4}
+.purchase-options{display:grid;gap:12px;margin-top:16px}
+button.primary,.btn-primary{width:100%;min-height:48px;background:var(--accent);border:1px solid transparent;color:var(--accent-fg);font-weight:700;font-size:16px;padding:12px 20px;border-radius:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:transform 160ms cubic-bezier(0.22,1,0.36,1),opacity 160ms cubic-bezier(0.22,1,0.36,1)}
 button.primary:hover:not(:disabled),.btn-primary:hover:not(:disabled){opacity:0.92;transform:translateY(-1px)}
 button.primary:disabled,.btn-primary:disabled{opacity:0.62;cursor:not-allowed;transform:none}
-.btn-secondary{width:100%;min-height:46px;background:var(--surface);border:1px solid var(--control-bd);color:var(--ink);font-weight:700;font-size:15px;padding:11px 18px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),border-color 160ms cubic-bezier(0.22,1,0.36,1)}
-.btn-secondary:hover:not(:disabled){background:var(--surface-2)}
+.deal-panel button.primary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.pay-strip{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+.pay-badge{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:6px;background:#f8fafc;border:1px solid var(--border);color:var(--ink-muted);font-size:11.5px;font-weight:700;line-height:1}
+.pay-badge svg{display:block;flex-shrink:0}
+.card-secondary-wrap{margin-top:8px;text-align:center}
+.btn-quiet{min-height:44px;background:transparent;border:none;color:var(--accent-ink);font-weight:700;font-size:14px;padding:8px 12px;border-radius:8px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.btn-quiet:hover{background:var(--surface-2)}
 button.mini{min-height:44px;background:var(--surface);border:1px solid var(--control-bd);color:var(--accent-ink);font-weight:700;font-size:14px;padding:9px 14px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),border-color 160ms cubic-bezier(0.22,1,0.36,1)}
 button.mini:hover:not(:disabled){background:var(--accent-soft);border-color:var(--accent-ink)}
 button.mini:disabled{opacity:0.62;cursor:not-allowed}
-.lto-box{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:12px}
-.lto-heading{font-size:13px;font-weight:700;color:var(--ink);margin-bottom:8px}
-.lto-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.lto-btn{min-height:48px;background:var(--surface);border:1px solid var(--control-bd);border-radius:8px;padding:8px 6px;cursor:pointer;text-align:center;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-variant-numeric:tabular-nums;transition:background-color 160ms cubic-bezier(0.22,1,0.36,1),border-color 160ms cubic-bezier(0.22,1,0.36,1)}
-.lto-btn:hover,.lto-btn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent-ink)}
-.lto-months{font-size:12px;font-weight:700;color:var(--ink-muted)}
-.lto-price{font-size:14px;font-weight:800;color:var(--accent-ink)}
-form.offer{margin-top:18px;padding-top:18px;border-top:1px solid var(--border);display:grid;gap:14px;text-align:left}
+form.offer{margin-top:16px;padding-top:16px;border-top:1px solid var(--border);display:grid;gap:14px;text-align:left}
 form.offer[hidden]{display:none}
 .field{display:grid;gap:6px}
 form.offer label{font-size:13.5px;font-weight:700;color:var(--ink)}
@@ -538,38 +650,60 @@ form.offer input:focus,form.offer textarea:focus{border-color:var(--accent-ink)}
 .status.ok{background:var(--ok-bg);color:var(--ok-ink);border:1px solid var(--ok-bd);padding:10px 12px;font-weight:600}
 .status.err{background:var(--err-bg);color:var(--err-ink);border:1px solid var(--err-bd);padding:10px 12px;font-weight:600}
 .status.loading{background:var(--surface-2);color:var(--ink);border:1px solid var(--border);padding:10px 12px;font-weight:600}
-.store-panel{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:24px}
-.store-toolbar{display:grid;grid-template-columns:minmax(0,1fr) 160px 200px;gap:12px;margin-top:20px}
+.trust-section{padding:32px 20px 8px}
+.trust-inner{max-width:1120px;margin:0 auto}
+.trust-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;padding:0;list-style:none}
+.trust-item{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px 20px;display:flex;align-items:flex-start;gap:14px;min-width:0}
+.trust-icon-wrap{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.trust-icon{flex-shrink:0;color:var(--accent-ink)}
+.trust-title{font-size:14px;font-weight:700;color:var(--ink);line-height:1.3}
+.trust-desc{font-size:13px;color:var(--ink-muted);line-height:1.45;margin-top:4px}
+.store-hero-inner{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:32px 20px 68px}
+.hero-count{display:inline-flex;align-items:center;margin-top:6px;padding:6px 14px;border-radius:999px;background:rgba(255,255,255,0.11);border:1px solid rgba(255,255,255,0.20);color:#e2e8f0;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.store-main{position:relative;z-index:2;max-width:1120px;margin:0 auto;padding:0 20px 48px}
+.store-toolbar-card{margin-top:-36px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 16px 40px rgba(8,13,38,0.12)}
+.store-toolbar{display:grid;grid-template-columns:minmax(0,1fr) 170px 210px;gap:12px}
 .search,.store-select{width:100%;min-height:44px;background:var(--surface);border:1px solid var(--control-bd);border-radius:8px;color:var(--ink);padding:10px 12px}
-.count{color:var(--ink-muted);font-size:13.5px;font-weight:600;margin-top:12px;font-variant-numeric:tabular-nums}
-.store-wrap{margin-top:16px;width:100%;overflow-x:hidden}
+.store-panel{margin-top:20px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:8px 20px 18px}
+.store-wrap{width:100%;overflow-x:hidden}
 table.store{width:100%;border-collapse:collapse;table-layout:fixed}
-table.store th{font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-muted);padding:10px 12px;border-bottom:1px solid var(--border);text-align:left}
-table.store td{padding:14px 12px;border-bottom:1px solid var(--border);font-size:15px;vertical-align:middle}
+table.store th{font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-muted);padding:14px 12px;border-bottom:1px solid var(--border);text-align:left}
+table.store td{padding:18px 12px;border-bottom:1px solid var(--border);font-size:15px;vertical-align:middle}
+table.store tbody tr[data-domain]:hover{background:#f8fafc}
 table.store .dom{font-weight:700;overflow-wrap:anywhere;word-break:break-word;color:var(--ink)}
 table.store .disp{font-weight:400;color:var(--ink-muted);font-size:13px;margin-left:6px}
-table.store .pr{font-variant-numeric:tabular-nums;color:var(--accent-ink);font-weight:700;white-space:nowrap;width:150px}
 table.store .act{text-align:right;width:150px}
 tr.formrow td{background:var(--surface-2);padding:16px}
 tr.formrow form.offer{margin-top:0;padding-top:0;border-top:none}
-.empty-state{text-align:center;padding:24px 12px;color:var(--ink-muted)}
+.empty-state{text-align:center;padding:28px 12px;color:var(--ink-muted)}
 footer{border-top:1px solid var(--border);background:var(--surface);margin-top:40px;padding:20px;text-align:center;color:var(--ink-muted);font-size:13px}
+.footer-social{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-left:8px;vertical-align:middle}
+.footer-social a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--ink);text-decoration:none;font-weight:700;font-size:12.5px;line-height:1;transition:border-color 160ms cubic-bezier(0.22,1,0.36,1),background-color 160ms cubic-bezier(0.22,1,0.36,1)}
+.footer-social a:hover{border-color:var(--control-bd);background:var(--accent-soft)}
+.footer-social svg{display:block;width:14px;height:14px;flex-shrink:0}
 @media (max-width:900px){
-  .lander-grid{grid-template-columns:minmax(0,1fr);gap:20px}
+  .lander-grid{grid-template-columns:minmax(0,1fr);gap:24px}
   .trust-bar{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:640px){
-  main{padding:18px 12px 36px}
-  .hero-panel,.deal-panel,.store-panel{padding:18px 16px}
+  header img.logo{height:36px;max-width:140px}
+  .header-inner{gap:10px}
+  .brand-wrap{gap:10px;font-size:16px}
+  .social-pill{padding:8px 12px;font-size:13px}
+  main.lander-main{padding:22px 14px 36px}
+  .store-hero-inner{padding:22px 14px 56px}
+  .store-main{padding:0 14px 36px}
+  .deal-panel{padding:20px 16px}
+  .store-panel{padding:6px 14px 14px}
   .facts-list{grid-template-columns:minmax(0,1fr)}
-  .lto-grid{grid-template-columns:minmax(0,1fr)}
   .store-toolbar{grid-template-columns:minmax(0,1fr)}
   table.store thead{display:none}
   table.store,table.store tbody,table.store tr,table.store td{display:block;width:100%}
   table.store tr[hidden]{display:none !important;}
-  table.store tr[data-domain]{padding:14px 0;border-bottom:1px solid var(--border)}
+  #store-empty-row[hidden]{display:none !important;}
+  table.store tr[data-domain]{padding:16px 0;border-bottom:1px solid var(--border)}
   table.store td{padding:4px 0;border:none;width:auto}
-  table.store .act{text-align:left;margin-top:8px}
+  table.store .act{text-align:left;margin-top:10px}
   table.store .act button{width:100%}
   tr.formrow td{padding:12px}
 }
@@ -631,17 +765,23 @@ def _page_head(title, description, canonical, accent, favicon_url, branding, og_
     esc_d = html.escape(str(description or ''), quote=True)
     safe_c = _safe_http_url(canonical)
     esc_c = html.escape(safe_c, quote=True) if safe_c else ""
-    safe_fav = _safe_http_url(favicon_url)
+    safe_fav = _safe_brand_asset_url(favicon_url, max_bytes=BRAND_FAVICON_MAX_BYTES)
     favicon = html.escape(safe_fav, quote=True) if safe_fav else ""
-    # Vector monogram data-URI: always available, brand-derived, fully percent-encoded.
-    icon = ('<link rel="icon" type="image/svg+xml" href="%s">'
-            % _favicon_svg_data_uri(branding.get('white_label_brand_name'), accent))
-    if not noindex:
-        # Classic .ico route, served by the engine with 200 + 24h cache (public mode only).
-        icon += '<link rel="icon" href="/favicon.ico" sizes="any">'
-    if favicon:
-        # Operator-configured external favicon (backward compatible).
-        icon += ('<link rel="icon" href="%s">' % favicon)
+    if safe_fav.startswith('data:'):
+        fav_mime = safe_fav[5:].split(';', 1)[0]
+        icon = '<link rel="icon" type="%s" href="%s">' % (html.escape(fav_mime, quote=True), favicon)
+        if not noindex:
+            icon += '<link rel="icon" href="/favicon.ico" sizes="any">'
+    else:
+        # Vector monogram data-URI: always available, brand-derived, fully percent-encoded.
+        icon = ('<link rel="icon" type="image/svg+xml" href="%s">'
+                % _favicon_svg_data_uri(branding.get('white_label_brand_name'), accent))
+        if not noindex:
+            # Classic .ico route, served by the engine with 200 + 24h cache (public mode only).
+            icon += '<link rel="icon" href="/favicon.ico" sizes="any">'
+        if favicon:
+            # Operator-configured external favicon (backward compatible).
+            icon += ('<link rel="icon" href="%s">' % favicon)
     safe_img = _safe_http_url(og_image)
     og_img = ('<meta property="og:image" content="%s">' % html.escape(safe_img, quote=True)) if safe_img else ""
     og_url = ('<meta property="og:url" content="%s">' % esc_c) if esc_c else ""
@@ -672,16 +812,138 @@ def _page_head(title, description, canonical, accent, favicon_url, branding, og_
     )
 
 
-def _page_header(branding, subtitle='Direct Domain Acquisition'):
-    brand = html.escape(branding.get('white_label_brand_name') or 'Domain Store')
-    safe_logo = _safe_http_url(branding.get('white_label_logo_url') or '')
-    logo = ('<img class="logo" src="%s" alt="%s" width="140" height="30">' % (html.escape(safe_logo, quote=True), brand)) if safe_logo else ''
-    sub = html.escape(subtitle or '')
+def _hero_arcs_svg():
+    return (
+        '<div class="hero-arcs" aria-hidden="true">'
+        '<svg viewBox="0 0 1440 720" fill="none" preserveAspectRatio="xMidYMid slice">'
+        '<circle cx="1180" cy="-40" r="340" stroke="rgba(165,180,252,0.13)" stroke-width="1.2"/>'
+        '<circle cx="1180" cy="-40" r="520" stroke="rgba(165,180,252,0.10)" stroke-width="1.2"/>'
+        '<circle cx="1180" cy="-40" r="710" stroke="rgba(165,180,252,0.07)" stroke-width="1.2"/>'
+        '<circle cx="180" cy="760" r="420" stroke="rgba(110,231,183,0.08)" stroke-width="1.2"/>'
+        '</svg></div>'
+    )
+
+
+def _check_svg():
+    return (
+        '<svg class="check-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" '
+        'aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+    )
+
+
+def _payment_icons_html():
+    items = (
+        ('visa', 'Visa',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         '<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>'),
+        ('mastercard', 'Mastercard',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" aria-hidden="true">'
+         '<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/></svg>'),
+        ('amex', 'Amex',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15l2.5-6 2.5 6M8 13h3"/>'
+         '<path d="M14 9l3 6M17 9l-3 6"/></svg>'),
+        ('wire', 'Bank Wire',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         '<path d="M3 10h18M5 10v7M9 10v7M15 10v7M19 10v7M2 20h20M12 3l9 5H3l9-5z"/></svg>'),
+        ('escrow', 'Escrow',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>'),
+        ('crypto', 'Crypto',
+         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+         'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         '<polygon points="12 2 19 12 12 22 5 12 12 2"/><polyline points="5 12 12 15 19 12"/></svg>'),
+    )
+    badges = ''.join(
+        '<span class="pay-badge" data-payment="%s">%s<span>%s</span></span>' % (key, svg, label)
+        for key, label, svg in items
+    )
+    return '<div class="pay-strip" aria-label="Accepted payment methods">%s</div>' % badges
+
+
+def _social_profiles(branding):
+    """Validated (network, url, label, aria_label) social profiles from branding."""
+    branding = branding or {}
+    out = []
+    raw_x = _safe_http_url(branding.get('white_label_x_url') or '')
+    raw_li = _safe_http_url(branding.get('white_label_linkedin_url') or '')
+    if raw_x and re.fullmatch(r'https?://[^\s]+', raw_x):
+        out.append(('x', raw_x, 'X', 'Follow us on X (Twitter)'))
+    if raw_li and re.fullmatch(r'https?://[^\s]+', raw_li):
+        out.append(('linkedin', raw_li, 'LinkedIn', 'Connect on LinkedIn'))
+    return out
+
+
+def _social_icon_svg(network):
+    """Monochrome inline SVG icon for X or LinkedIn (decorative, aria-hidden)."""
+    if network == 'x':
+        return (
+            '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" '
+            'aria-hidden="true" focusable="false"><path d="M18.244 2.25h3.308l-7.227 8.26 '
+            '8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 '
+            '6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>'
+        )
+    return (
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" '
+        'aria-hidden="true" focusable="false"><path d="M20.447 20.452h-3.554v-5.569'
+        'c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9'
+        'h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286z'
+        'M5.337 7.433a2.062 2.062 0 1 1 0-4.125 2.062 2.062 0 0 1 0 4.125z'
+        'M7.119 20.452H3.554V9h3.565v11.452z"/></svg>'
+    )
+
+
+def _social_links_html(branding, variant='header', kind=None):
+    """Clickable X/LinkedIn pills (header) or footer links; empty when unset."""
+    mode = kind or variant
+    profiles = _social_profiles(branding)
+    if not profiles:
+        return ''
+    cls = 'social-pill' if mode == 'header' else 'footer-social-link'
+    links = ''.join(
+        '<a class="%s" href="%s" target="_blank" rel="noopener noreferrer" aria-label="%s">'
+        '%s<span>%s</span></a>'
+        % (
+            cls,
+            html.escape(url, quote=True),
+            html.escape(aria, quote=True),
+            _social_icon_svg(network),
+            label,
+        )
+        for network, url, label, aria in profiles
+    )
+    if mode == 'header':
+        return '<div class="header-actions">%s</div>' % links
+    return '<span class="footer-social" aria-label="Social profiles">%s</span>' % links
+
+
+def _page_header(branding, is_storefront=False):
+    brand_raw = branding.get('white_label_brand_name') or 'Domain Store'
+    brand = html.escape(brand_raw)
+    accent = branding.get('white_label_accent_color') or '#10b981'
+    safe_logo = _safe_brand_asset_url(branding.get('white_label_logo_url') or '', max_bytes=BRAND_LOGO_MAX_BYTES)
+    if safe_logo:
+        mark = '<img class="logo" src="%s" alt="%s">' % (html.escape(safe_logo, quote=True), brand)
+    else:
+        mark = '<span class="brand-mark" aria-hidden="true">%s</span>' % _favicon_svg(brand_raw, accent)
+    if is_storefront:
+        # Storefront header shows X/LinkedIn pills on the right (the old
+        # "Domain Portfolio" header label was removed); hidden when unset.
+        right = _social_links_html(branding, variant='header')
+    else:
+        # Lander pages show X/LinkedIn pills on the right instead of the old
+        # storefront "All domains" button; fallback meta text when unset.
+        right = _social_links_html(branding, variant='header') or '<span class="header-meta">Direct acquisition</span>'
     return (
         '<header class="site-header"><div class="header-inner">'
-        '<span class="brand-link">%s<span>%s</span></span>'
-        '<span class="header-meta">%s</span>'
-        '</div></header>' % (logo, brand, sub)
+        '<span class="brand-wrap">%s<span>%s</span></span>%s'
+        '</div></header>' % (mark, brand, right)
     )
 
 
@@ -697,6 +959,9 @@ def _page_footer(branding):
     if not bits:
         bits.append('%d Direct Domain Transfer' % year)
     inner = ' &middot; '.join(bits)
+    socials = _social_links_html(branding, variant='footer')
+    if socials:
+        inner = inner + ' ' + socials
     return '<footer>%s</footer>' % inner
 
 
@@ -720,39 +985,51 @@ _OFFER_JS = """
   var isPreview=document.body&&document.body.getAttribute('data-preview-mode')==='1';
   var offerForm=document.getElementById('offer-form');
   var mainToggle=document.querySelector('button[data-for="offer-form"]');
+  var acqRadios=document.querySelectorAll('input[name="acq_mode"]');
+  var buyNowBtn=document.querySelector('button[data-action="buy-now"]');
   function openLanderForm(amountVal,msgVal){
     if(!offerForm){return;}
     offerForm.hidden=false;
     if(mainToggle){mainToggle.setAttribute('aria-expanded','true');}
-    if(amountVal&&offerForm.amount){offerForm.amount.value=amountVal;}
-    if(msgVal&&offerForm.message){offerForm.message.value=msgVal;}
+    if(offerForm.amount){offerForm.amount.value=amountVal||'';}
+    if(offerForm.message&&msgVal!==undefined){offerForm.message.value=msgVal;}
     var status=offerForm.querySelector('.status');
     if(status){status.className='status';status.textContent='';offerForm.setAttribute('data-state','idle');}
     if(offerForm.email){offerForm.email.focus();}
   }
-  var buyNowBtn=document.querySelector('button[data-action="buy-now"]');
+  function getSelectedMode(){
+    for(var r=0;r<acqRadios.length;r++){if(acqRadios[r].checked){return acqRadios[r].value;}}
+    return 'buy-now';
+  }
+  function syncAcqUi(){
+    var mode=getSelectedMode();
+    var cards=document.querySelectorAll('.acq-opt');
+    for(var c=0;c<cards.length;c++){
+      var inp=cards[c].querySelector('input[name="acq_mode"]');
+      if(inp&&inp.checked){cards[c].classList.add('is-selected');}else{cards[c].classList.remove('is-selected');}
+    }
+    if(buyNowBtn){
+      if(mode==='offer'){
+        buyNowBtn.textContent='Make an Offer';
+      }else{
+        buyNowBtn.textContent=buyNowBtn.getAttribute('data-bin-label')||'Buy Now';
+      }
+    }
+  }
+  for(var r=0;r<acqRadios.length;r++){
+    acqRadios[r].addEventListener('change',syncAcqUi);
+  }
   if(buyNowBtn){
     buyNowBtn.addEventListener('click',function(){
+      var mode=getSelectedMode();
       var dom=buyNowBtn.getAttribute('data-domain')||'this domain';
       var amt=buyNowBtn.getAttribute('data-amount')||'';
-      var ltos=document.querySelectorAll('button[data-lto-months]');
-      for(var x=0;x<ltos.length;x++){ltos[x].setAttribute('aria-pressed','false');}
+      if(mode==='offer'){
+        openLanderForm('','');
+        return;
+      }
       openLanderForm(amt,'I would like to purchase '+dom+' at the Buy Now price of $'+amt+' USD.');
     });
-  }
-  var ltoBtns=document.querySelectorAll('button[data-lto-months]');
-  for(var m=0;m<ltoBtns.length;m++){
-    (function(btn){
-      btn.addEventListener('click',function(){
-        for(var x=0;x<ltoBtns.length;x++){ltoBtns[x].setAttribute('aria-pressed','false');}
-        btn.setAttribute('aria-pressed','true');
-        var months=btn.getAttribute('data-lto-months')||'';
-        var dom=btn.getAttribute('data-domain')||'this domain';
-        var totalAmt=btn.getAttribute('data-amount')||'';
-        var monthly=btn.getAttribute('data-monthly')||'';
-        openLanderForm(totalAmt,'I would like to request the '+months+'-month Lease-To-Own plan for '+dom+' ($'+monthly+'/mo, total $'+totalAmt+' USD).');
-      });
-    })(ltoBtns[m]);
   }
   var toggles=document.querySelectorAll('button[data-for]');
   for(var j=0;j<toggles.length;j++){
@@ -783,7 +1060,6 @@ _OFFER_JS = """
         var emailVal=(form.email&&form.email.value?form.email.value:'').trim();
         var msgVal=(form.message&&form.message.value?form.message.value:'').trim();
         var rawAmt=(form.amount&&form.amount.value?form.amount.value:'').trim();
-        var floorAmt=parseFloat(form.getAttribute('data-floor')||'0')||0;
         var parsedAmt=null;
         if(!emailVal||emailVal.indexOf('@')===-1||emailVal.indexOf('.',emailVal.indexOf('@'))===-1){
           setState('error','Please enter a valid email address.','err');
@@ -794,11 +1070,6 @@ _OFFER_JS = """
           parsedAmt=Number(rawAmt);
           if(!isFinite(parsedAmt)||parsedAmt<=0||parsedAmt>100000000){
             setState('error','Offer amount must be a positive number up to 100,000,000 USD.','err');
-            if(form.amount){form.amount.focus();}
-            return;
-          }
-          if(floorAmt>0&&parsedAmt<floorAmt){
-            setState('error','Offer amount must be at least $'+floorAmt.toFixed(2)+' USD.','err');
             if(form.amount){form.amount.focus();}
             return;
           }
@@ -860,7 +1131,6 @@ _OFFER_JS = """
         dom:dr.getAttribute('data-domain')||'',
         disp:(dr.getAttribute('data-display')||'').toLowerCase(),
         tld:dr.getAttribute('data-tld')||'',
-        price:parseFloat(dr.getAttribute('data-price')||'0')||0,
         idx:parseInt(dr.getAttribute('data-idx')||'0',10)||0
       });
     }
@@ -869,14 +1139,13 @@ _OFFER_JS = """
       var tld=(tldSel&&tldSel.value?tldSel.value:'').trim().toLowerCase();
       var mode=(sortSel&&sortSel.value?sortSel.value:'name_asc');
       var sorted=pairs.slice().sort(function(a,b){
-        if(mode==='price_desc'){
-          if(b.price!==a.price){return b.price-a.price;}
-          return a.dom.localeCompare(b.dom);
+        if(mode==='name_desc'){
+          return b.dom.localeCompare(a.dom);
         }
-        if(mode==='price_asc'){
-          var ap=a.price>0?a.price:1e12;
-          var bp=b.price>0?b.price:1e12;
-          if(ap!==bp){return ap-bp;}
+        if(mode==='tld_asc'){
+          var at=a.tld.toLowerCase();
+          var bt=b.tld.toLowerCase();
+          if(at!==bt){return at.localeCompare(bt);}
           return a.dom.localeCompare(b.dom);
         }
         return a.dom.localeCompare(b.dom);
@@ -917,6 +1186,10 @@ _OFFER_JS = """
         applyStore();
       });
     }
+    if(search){search.value='';}
+    if(tldSel){tldSel.value='';}
+    if(sortSel){sortSel.value='name_asc';}
+    applyStore();
   }
 })();
 """
@@ -956,70 +1229,61 @@ def build_lander_html(
     if not math.isfinite(bin_val) or bin_val <= 0:
         bin_val = 0.0
 
-    try:
-        floor_val = round(float(floor_price or 0), 2)
-    except (TypeError, ValueError):
-        floor_val = 0.0
-    if not math.isfinite(floor_val) or floor_val <= 0:
-        floor_val = 0.0
-
     p_str = _fmt_price_usd(bin_val) if show_price else ''
-    f_str = _fmt_price_usd(floor_val) if show_price else ''
 
     if p_str:
-        price_html = (
-            '<div class="price-box">'
-            '<div class="price-label">Buy Now Price</div>'
-            '<div class="price-amount">%s <span style="font-size:14px;font-weight:700;color:var(--ink-muted)">USD</span></div>'
+        bin_num = ('%.2f' % bin_val) if (bin_val % 1) else ('%d' % int(round(bin_val)))
+        card_options_html = (
+            '<div class="acq-radios" role="radiogroup" aria-label="Acquisition options">'
+            '<label class="acq-opt is-selected" for="mode-buy">'
+            '<input class="acq-radio-input" id="mode-buy" type="radio" name="acq_mode" value="buy-now" checked>'
+            '<span class="acq-radio-dot" aria-hidden="true"></span>'
+            '<span class="acq-opt-body">'
+            '<span class="acq-opt-row"><span class="acq-opt-title">Buy now</span>'
+            '<span class="acq-opt-price">%s <span class="acq-curr">USD</span></span></span>'
+            '<span class="acq-opt-sub">Full ownership transfer upon payment</span>'
+            '</span></label>'
+            '<label class="acq-opt" for="mode-offer">'
+            '<input class="acq-radio-input" id="mode-offer" type="radio" name="acq_mode" value="offer">'
+            '<span class="acq-radio-dot" aria-hidden="true"></span>'
+            '<span class="acq-opt-body">'
+            '<span class="acq-opt-row"><span class="acq-opt-title">Make an offer</span>'
+            '<span class="acq-opt-badge">Negotiate</span></span>'
+            '<span class="acq-opt-sub">Submit a direct offer to the domain holder</span>'
+            '</span></label>'
+            '</div>'
+            '<div class="purchase-options">'
+            '<button id="acq-cta" class="primary" type="button" data-action="buy-now" data-domain="%s" data-amount="%s" data-bin-label="Buy Now (%s)">Buy Now (%s)</button>'
+            '</div>'
             '%s'
+            '<div class="card-secondary-wrap">'
+            '<button class="btn-quiet" type="button" data-for="offer-form" aria-expanded="false" aria-controls="offer-form">Make an Offer</button>'
             '</div>'
-            % (p_str, ('<div class="price-sub">Minimum offer accepted: %s USD</div>' % f_str) if f_str else '')
-        )
-    elif f_str:
-        price_html = (
-            '<div class="price-box">'
-            '<div class="price-label">Offers Starting From</div>'
-            '<div class="price-amount">%s <span style="font-size:14px;font-weight:700;color:var(--ink-muted)">USD</span></div>'
-            '<div class="price-sub">Direct owner negotiation</div>'
-            '</div>'
-            % f_str
+            % (p_str, dom_esc, bin_num, html.escape(p_str, quote=True), p_str, _payment_icons_html())
         )
     else:
-        price_html = (
+        card_options_html = (
             '<div class="price-box">'
             '<div class="price-label">Acquisition Status</div>'
             '<div class="price-amount">Price on request</div>'
             '<div class="price-sub">Submit an inquiry to receive pricing</div>'
             '</div>'
+            '<div class="acq-radios" role="radiogroup" aria-label="Acquisition options">'
+            '<label class="acq-opt is-selected" for="mode-offer">'
+            '<input class="acq-radio-input" id="mode-offer" type="radio" name="acq_mode" value="offer" checked>'
+            '<span class="acq-radio-dot" aria-hidden="true"></span>'
+            '<span class="acq-opt-body">'
+            '<span class="acq-opt-row"><span class="acq-opt-title">Make an offer</span>'
+            '<span class="acq-opt-badge">Direct</span></span>'
+            '<span class="acq-opt-sub">Submit a direct acquisition inquiry</span>'
+            '</span></label>'
+            '</div>'
+            '<div class="purchase-options">'
+            '<button id="acq-cta" class="primary" type="button" data-for="offer-form" aria-expanded="false" aria-controls="offer-form">Make an Offer</button>'
+            '</div>'
+            '%s'
+            % _payment_icons_html()
         )
-
-    buy_now_html = ''
-    lto_html = ''
-    if p_str:
-        bin_num = ('%.2f' % bin_val) if (bin_val % 1) else ('%d' % int(round(bin_val)))
-        buy_now_html = (
-            '<button class="primary" type="button" data-action="buy-now" data-domain="%s" data-amount="%s">'
-            'Buy Now (%s)</button>' % (dom_esc, bin_num, p_str)
-        )
-        if bin_val >= 500:
-            lto_items = []
-            for months in (6, 12, 24):
-                monthly = round(bin_val / months, 2)
-                monthly_num = '%.2f' % monthly
-                monthly_fmt = _fmt_price_usd(monthly)
-                lto_items.append(
-                    '<button class="lto-btn" type="button" aria-pressed="false" '
-                    'data-lto-months="%d" data-domain="%s" data-amount="%s" data-monthly="%s">'
-                    '<span class="lto-months">%d Months</span>'
-                    '<span class="lto-price">%s/mo</span>'
-                    '</button>' % (months, dom_esc, bin_num, monthly_num, months, monthly_fmt)
-                )
-            lto_html = (
-                '<div class="lto-box">'
-                '<div class="lto-heading">Lease-To-Own Plans (0%% interest)</div>'
-                '<div class="lto-grid">%s</div>'
-                '</div>' % ''.join(lto_items)
-            )
 
     offer_payload = {
         '@type': 'Offer',
@@ -1029,8 +1293,6 @@ def build_lander_html(
     }
     if show_price and bin_val > 0:
         offer_payload['price'] = bin_val
-    elif show_price and floor_val > 0:
-        offer_payload['price'] = floor_val
 
     product_ld = {
         '@context': 'https://schema.org',
@@ -1056,8 +1318,7 @@ def build_lander_html(
 
     tld_part = ('.' + dom.rsplit('.', 1)[-1]) if '.' in dom else 'N/A'
     char_len = len(dom.split('.', 1)[0]) if '.' in dom else len(dom)
-    amount_placeholder = _fmt_price_usd(floor_val or bin_val) or '1000'
-    floor_attr = ('%.2f' % floor_val) if floor_val > 0 else '0'
+    amount_placeholder = p_str or '1000'
 
     head = _page_head(
         title, desc, canonical, accent,
@@ -1067,19 +1328,18 @@ def build_lander_html(
     )
     body_open = '<body data-preview-mode="1">' if is_preview else '<body>'
 
-    return head + body_open + _page_header(branding) + (
-        '<main>%s'
+    return head + body_open + (
+        '<div class="hero-stage">%s%s'
+        '<main class="lander-main">%s'
         '<div class="lander-grid">'
         '<section class="hero-panel" aria-labelledby="domain-heading">'
+        '<p class="hero-kicker">Domain for sale</p>'
         '<h1 id="domain-heading">%s</h1>'
         '<p class="tagline">%s</p>'
-        '<ul class="trust-bar" aria-label="Buyer protection guarantees">'
-        '<li class="trust-item">%s<div><div class="trust-title">Verified Ownership</div>'
-        '<div class="trust-desc">Direct transaction with the verified domain holder.</div></div></li>'
-        '<li class="trust-item">%s<div><div class="trust-title">Fast Transfer</div>'
-        '<div class="trust-desc">EPP authorization code or registrar push on clearance.</div></div></li>'
-        '<li class="trust-item">%s<div><div class="trust-title">Escrow Protected</div>'
-        '<div class="trust-desc">Funds remain secured until transfer completes.</div></div></li>'
+        '<ul class="hero-checks">'
+        '<li>%s<span>Verified direct ownership</span></li>'
+        '<li>%s<span>Escrow-protected transfer</span></li>'
+        '<li>%s<span>Fast transfer &amp; full support</span></li>'
         '</ul>'
         '<dl class="facts-list">'
         '<div class="fact-row"><dt class="fact-label">Domain Name</dt><dd class="fact-val">%s</dd></div>'
@@ -1089,12 +1349,9 @@ def build_lander_html(
         '</dl>'
         '</section>'
         '<aside class="deal-panel" aria-label="Acquisition options">'
+        '<div class="card-kicker">GET THIS DOMAIN</div>'
         '%s'
-        '<div class="purchase-options">'
-        '%s%s'
-        '<button class="btn-secondary" type="button" data-for="offer-form" aria-expanded="false" aria-controls="offer-form">Make an Offer</button>'
-        '</div>'
-        '<form class="offer" id="offer-form" data-domain="%s" data-floor="%s" data-state="idle" hidden novalidate>'
+        '<form class="offer" id="offer-form" data-domain="%s" data-state="idle" hidden novalidate>'
         '<div class="hp-field" aria-hidden="true">'
         '<label for="offer-website">Website</label>'
         '<input id="offer-website" type="text" name="website" tabindex="-1" autocomplete="off" value="">'
@@ -1110,24 +1367,38 @@ def build_lander_html(
         '</form>'
         '</aside>'
         '</div>'
-        '</main>%s<script>%s</script></body></html>'
+        '</main></div>'
+        '<section class="trust-section" aria-label="Buyer protection guarantees">'
+        '<div class="trust-inner">'
+        '<ul class="trust-bar">'
+        '<li class="trust-item"><span class="trust-icon-wrap">%s</span><div><div class="trust-title">Buyer protection program</div>'
+        '<div class="trust-desc">Verified Ownership with Escrow Protected settlement until transfer completes.</div></div></li>'
+        '<li class="trust-item"><span class="trust-icon-wrap">%s</span><div><div class="trust-title">Fast and easy transfer</div>'
+        '<div class="trust-desc">Fast Transfer via EPP authorization code or registrar push on clearance.</div></div></li>'
+        '<li class="trust-item"><span class="trust-icon-wrap">%s</span><div><div class="trust-title">Flexible payment methods</div>'
+        '<div class="trust-desc">Cards, bank wire, escrow, or crypto via protected checkout.</div></div></li>'
+        '</ul>'
+        '</div></section>'
+        '%s<script>%s</script></body></html>'
         % (
+            _hero_arcs_svg(),
+            _page_header(branding, is_storefront=False),
             banner,
             shown_dom_esc,
             tagline,
-            _svg_icon('shield'),
-            _svg_icon('zap'),
-            _svg_icon('lock'),
+            _check_svg(),
+            _check_svg(),
+            _check_svg(),
             dom_esc,
             html.escape(tld_part),
             char_len,
-            price_html,
-            buy_now_html,
-            lto_html,
+            card_options_html,
             dom_esc,
-            floor_attr,
             html.escape(amount_placeholder, quote=True),
             dom_esc,
+            _svg_icon('shield'),
+            _svg_icon('zap'),
+            _svg_icon('lock'),
             _page_footer(branding),
             _OFFER_JS,
         )
@@ -1163,36 +1434,18 @@ def build_storefront_html(inventory, branding, show_price=True, preview_mode=Fal
         tld = dom.rsplit('.', 1)[-1] if '.' in dom else ''
         if tld:
             tlds.add(tld)
-        try:
-            price_val = round(float(item.get('price') or 0), 2)
-        except (TypeError, ValueError):
-            price_val = 0.0
-        if not math.isfinite(price_val) or price_val < 0:
-            price_val = 0.0
-        try:
-            floor_val = round(float(item.get('floor_price') or 0), 2)
-        except (TypeError, ValueError):
-            floor_val = 0.0
-        if not math.isfinite(floor_val) or floor_val < 0:
-            floor_val = 0.0
-
-        p_str = _fmt_price_usd(price_val) if show_price else ''
-        price_td = p_str if p_str else 'On request'
         form_id = 'offer-row-%d' % i
         email_id = 'offer-email-%d' % i
         amt_id = 'offer-amount-%d' % i
         msg_id = 'offer-message-%d' % i
         hp_id = 'offer-website-%d' % i
-        price_attr = ('%.2f' % price_val) if (show_price and price_val > 0) else '0'
-        floor_attr = ('%.2f' % floor_val) if (show_price and floor_val > 0) else '0'
         rows_html.append(
-            '<tr data-domain="%s" data-display="%s" data-tld="%s" data-price="%s" data-idx="%d">'
+            '<tr data-domain="%s" data-display="%s" data-tld="%s" data-idx="%d">'
             '<td class="dom">%s%s</td>'
-            '<td class="pr">%s</td>'
             '<td class="act"><button class="mini" type="button" data-for="%s" aria-expanded="false" aria-controls="%s">Make Offer</button></td>'
             '</tr>'
-            '<tr class="formrow" id="%s" hidden><td colspan="3">'
-            '<form class="offer" data-domain="%s" data-floor="%s" data-state="idle" novalidate>'
+            '<tr class="formrow" id="%s" hidden><td colspan="2">'
+            '<form class="offer" data-domain="%s" data-state="idle" novalidate>'
             '<div class="hp-field" aria-hidden="true">'
             '<label for="%s">Website</label>'
             '<input id="%s" type="text" name="website" tabindex="-1" autocomplete="off" value="">'
@@ -1200,21 +1453,21 @@ def build_storefront_html(inventory, branding, show_price=True, preview_mode=Fal
             '<div class="field"><label for="%s">Business email</label>'
             '<input id="%s" type="email" name="email" required maxlength="255" autocomplete="email" placeholder="you@company.com"></div>'
             '<div class="field"><label for="%s">Offer amount (USD, optional)</label>'
-            '<input id="%s" type="number" name="amount" min="1" max="100000000" step="0.01" placeholder="%s"></div>'
+            '<input id="%s" type="number" name="amount" min="1" max="100000000" step="0.01" placeholder="Enter amount"></div>'
             '<div class="field"><label for="%s">Message</label>'
             '<textarea id="%s" name="message" rows="3" required maxlength="4000" placeholder="I am interested in %s."></textarea></div>'
             '<button class="mini" type="submit">Send Offer</button>'
             '<div class="status" role="status" aria-live="polite"></div>'
             '</form></td></tr>'
             % (
-                dom_esc, disp_esc, html.escape(tld, quote=True), price_attr, i,
+                dom_esc, disp_esc, html.escape(tld, quote=True), i,
                 dom_esc, (' <span class="disp">(%s)</span>' % disp_esc) if disp_esc else '',
-                price_td,
-                form_id, form_id, form_id,
-                dom_esc, floor_attr,
+                form_id, form_id,
+                form_id,
+                dom_esc,
                 hp_id, hp_id,
                 email_id, email_id,
-                amt_id, amt_id, html.escape(p_str or '1000', quote=True),
+                amt_id, amt_id,
                 msg_id, msg_id, dom_esc,
             )
         )
@@ -1233,32 +1486,46 @@ def build_storefront_html(inventory, branding, show_price=True, preview_mode=Fal
         for t in sorted(tlds)
     )
     if n:
-        table = (
+        count_html = (
+            '<div class="count hero-count" id="store-count" role="status" aria-live="polite">%d domain%s for sale</div>'
+            % (n, '' if n == 1 else 's')
+        )
+        toolbar_html = (
+            '<div class="store-toolbar-card">'
             '<div class="store-toolbar">'
             '<div><label class="sr-only" for="store-search">Search domains</label>'
-            '<input class="search" id="store-search" type="search" placeholder="Search %d domain%s..." aria-label="Search domains"></div>'
+            '<input class="search" id="store-search" name="store_filter_q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" value="" placeholder="Search %d domain%s..." aria-label="Search domains"></div>'
             '<div><label class="sr-only" for="store-tld">Filter by extension</label>'
             '<select class="store-select" id="store-tld" aria-label="Filter by extension"><option value="">All TLDs</option>%s</select></div>'
             '<div><label class="sr-only" for="store-sort">Sort domains</label>'
             '<select class="store-select" id="store-sort" aria-label="Sort domains">'
             '<option value="name_asc">Sort: Domain (A-Z)</option>'
-            '<option value="price_desc">Sort: Price (High-Low)</option>'
-            '<option value="price_asc">Sort: Price (Low-High)</option>'
+            '<option value="name_desc">Sort: Domain (Z-A)</option>'
+            '<option value="tld_asc">Sort: Extension (TLD)</option>'
             '</select></div>'
-            '</div>'
-            '<div class="count" id="store-count" role="status" aria-live="polite">%d domain%s for sale</div>'
+            '</div></div>'
+            % (n, '' if n == 1 else 's', tld_options)
+        )
+        catalog_html = (
+            '<section class="store-panel" aria-label="Domain catalog">'
             '<div class="store-wrap">'
-            '<table class="store"><thead><tr><th>Domain</th><th>Price</th><th style="text-align:right;">Action</th></tr></thead>'
+            '<table class="store"><thead><tr><th>Domain</th><th style="text-align:right;">Action</th></tr></thead>'
             '<tbody>%s'
-            '<tr id="store-empty-row" hidden><td colspan="3" class="empty-state">'
+            '<tr id="store-empty-row" hidden><td colspan="2" class="empty-state">'
             '<div>No domains match the current filters.</div>'
             '<div style="margin-top:10px;"><button type="button" class="mini" id="store-reset-btn">Reset filters</button></div>'
             '</td></tr>'
-            '</tbody></table></div>'
-            % (n, '' if n == 1 else 's', tld_options, n, '' if n == 1 else 's', ''.join(rows_html))
+            '</tbody></table></div></section>'
+            % ''.join(rows_html)
         )
     else:
-        table = '<div class="count" id="store-count">No domains listed yet. Check back soon for new inventory.</div>'
+        count_html = '<div class="count hero-count" id="store-count">No domains listed yet. Check back soon for new inventory.</div>'
+        toolbar_html = ''
+        catalog_html = (
+            '<section class="store-panel" aria-label="Domain catalog">'
+            '<div class="empty-state">No domains are currently listed. Check back soon for new inventory.</div>'
+            '</section>'
+        )
 
     collection_ld = {
         '@context': 'https://schema.org',
@@ -1292,34 +1559,41 @@ def build_storefront_html(inventory, branding, show_price=True, preview_mode=Fal
     ) if is_preview else ''
     body_open = '<body data-preview-mode="1">' if is_preview else '<body>'
 
-    return head + body_open + _page_header(branding, subtitle='Domain Portfolio Storefront') + (
-        '<main>%s'
-        '<section class="store-panel" aria-labelledby="store-heading">'
-        '<h1 id="store-heading">Domains for Sale</h1>'
+    return head + body_open + (
+        '<div class="hero-stage hero-store">%s%s'
+        '<section class="store-hero-inner" aria-labelledby="store-heading">%s'
+        '<h1 id="store-heading">Curated Domain Portfolio</h1>'
         '<p class="tagline">%s</p>'
         '%s'
-        '</section>'
-        '</main>%s<script>%s</script></body></html>'
-        % (banner, html.escape(desc_raw), table, _page_footer(branding), _OFFER_JS)
+        '</section></div>'
+        '<main class="store-main">%s%s</main>'
+        '%s<script>%s</script></body></html>'
+        % (
+            _hero_arcs_svg(),
+            _page_header(branding, is_storefront=True),
+            banner,
+            html.escape(desc_raw),
+            count_html,
+            toolbar_html,
+            catalog_html,
+            _page_footer(branding),
+            _OFFER_JS,
+        )
     )
 
 
 def load_storefront_inventory(cursor, limit=2000):
     """Canonical storefront inventory query shared by Flask preview and Redirect Engine."""
     rows = cursor.execute("""
-        SELECT domain_name, display_name, buy_now_price, min_offer,
-               sales_lander, dns_provider, current_nameservers
+        SELECT domain_name, display_name, buy_now_price, min_offer
         FROM domains
-        WHERE status != 'Vendu'
+        WHERE status = ?
         ORDER BY domain_name ASC
-    """).fetchall()
+    """, ("Actif",)).fetchall()
     inventory = []
     for r in rows:
         domain = str(r["domain_name"] or "").strip().lower()
         if not domain:
-            continue
-        lander = str(r["sales_lander"] or "").strip().lower()
-        if _is_cloudflare_row(r):
             continue
         try:
             price = float(r["buy_now_price"] or 0)
@@ -1352,19 +1626,20 @@ def refresh_routing_cache():
         return 0
 
     new_cache = {}
-    storefront_list = []
     try:
         cursor = conn.cursor()
         sedo_cid = _resolve_sedo_campaign_id(cursor)
         branding = _load_branding(cursor)
         storefront_host = (branding.get('white_label_storefront_domain') or '').strip().lower()
+        # Storefront catalog includes all active domains (including Cloudflare).
+        storefront_list = load_storefront_inventory(cursor)
         rows = cursor.execute("""
             SELECT id, domain_name, sales_lander, landing_page_url, status, dns_provider, current_nameservers,
                    buy_now_price, min_offer, display_name
             FROM domains
-            WHERE status != 'Vendu'
+            WHERE status = ?
             ORDER BY domain_name ASC
-        """).fetchall()
+        """, ("Actif",)).fetchall()
 
         for r in rows:
             domain = str(r["domain_name"] or "").strip().lower()
@@ -1374,7 +1649,7 @@ def refresh_routing_cache():
             lander = str(r["sales_lander"] or "").strip().lower()
 
             # Strict protection: ALL active Cloudflare websites are strictly excluded
-            # (including sovereign). Cloudflare domains must never be served/redirected here.
+            # from individual host routing (never served/redirected by App 2).
             if _is_cloudflare_row(r):
                 continue
 
@@ -1387,15 +1662,6 @@ def refresh_routing_cache():
             except (TypeError, ValueError):
                 floor_price = 0.0
             display = str(r["display_name"] or "").strip()
-
-            # Storefront inventory (all active domains including CF sovereign, sorted ASC)
-            if len(storefront_list) < 2000:
-                storefront_list.append({
-                    'domain_name': domain,
-                    'display_name': display,
-                    'price': price,
-                    'floor_price': floor_price,
-                })
 
             # Sovereign lander mode: the sales page is served by this engine
             if lander == 'sovereign':
@@ -1556,9 +1822,15 @@ class RedirectHttpRequestHandler(BaseHTTPRequestHandler):
         # Offer capture from the lander / the storefront (POST /offer)
         host = self._clean_host()
         path = self.path.split('?', 1)[0].rstrip('/')
+        if path != '/offer':
+            self._error_response(405, "Method Not Allowed")
+            return
         with CACHE_LOCK:
             route = ROUTING_CACHE.get(host)
-        if not route or route.get('mode') not in ('lander', 'storefront') or path != '/offer':
+        if not route:
+            self._json_response(404, {"success": False, "error": "Unknown host"})
+            return
+        if route.get('mode') not in ('lander', 'storefront'):
             self._error_response(405, "Method Not Allowed")
             return
         # Per-IP rate limit: 10 submissions per 15 min (bounded LRU sliding window).
@@ -1654,8 +1926,8 @@ class RedirectHttpRequestHandler(BaseHTTPRequestHandler):
             cursor = conn.cursor()
             if route.get('mode') == 'storefront':
                 row = cursor.execute(
-                    "SELECT id FROM domains WHERE domain_name = ? AND status != 'Vendu'",
-                    (req_domain,)).fetchone()
+                    "SELECT id FROM domains WHERE domain_name = ? AND status = ?",
+                    (req_domain, "Actif")).fetchone()
                 if not row:
                     conn.rollback()
                     self._json_response(404, {"success": False, "error": "This domain is not in the active inventory"})
@@ -1757,21 +2029,33 @@ class RedirectHttpRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             return True
         if norm_path == '/favicon.ico':
-            ico = _load_favicon_ico_bytes()
-            if ico is not None:
-                ctype, body = 'image/x-icon', ico
-            else:
-                with CACHE_LOCK:
-                    branding = dict(CURRENT_BRANDING)
-                ctype = 'image/svg+xml; charset=utf-8'
-                body = _favicon_svg(
-                    branding.get('white_label_brand_name'),
-                    branding.get('white_label_accent_color'),
-                ).encode('utf-8')
+            with CACHE_LOCK:
+                branding = dict(CURRENT_BRANDING)
+            raw_fav = branding.get('white_label_favicon_url') or ''
+            ctype, body = None, None
+            cache_ctrl = "public, max-age=86400"
+            if str(raw_fav).strip().lower().startswith('data:'):
+                try:
+                    ctype, body, _ = decode_validated_brand_data_uri(
+                        raw_fav, max_bytes=BRAND_FAVICON_MAX_BYTES
+                    )
+                    cache_ctrl = "public, max-age=300"
+                except ValueError:
+                    ctype, body = None, None
+            if body is None:
+                ico = _load_favicon_ico_bytes()
+                if ico is not None:
+                    ctype, body = 'image/x-icon', ico
+                else:
+                    ctype = 'image/svg+xml; charset=utf-8'
+                    body = _favicon_svg(
+                        branding.get('white_label_brand_name'),
+                        branding.get('white_label_accent_color'),
+                    ).encode('utf-8')
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Cache-Control", cache_ctrl)
             self._send_security_headers()
             self.end_headers()
             if not is_head:

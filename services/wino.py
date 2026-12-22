@@ -24,8 +24,9 @@ import socket
 import sqlite3
 import ipaddress
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Dict, Any, Optional, Tuple, List
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qsl, urlencode
 
 # Portability: project root = parent of services/ (or the module folder if portfolio.db is there).
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -858,14 +859,231 @@ def _fallback_news_feed(time_range: str, deep: bool):
     } for (t, d, c, s, p) in feed]
 
 
+_MAX_LLM_ARTICLES = 32
+_MAX_DESC_CHARS = 320
+_MAX_CONTENT_CHARS = 480
+
+_STOPWORDS = frozenset({
+    "the", "a", "an", "in", "on", "of", "to", "for", "and", "or",
+    "with", "by", "at", "from", "as", "is", "are", "its", "new",
+})
+
+_TRACKING_QUERY_PARAMS = frozenset({
+    "fbclid", "gclid", "ref", "source", "mc_cid", "mc_eid", "igshid",
+})
+
+_COMMERCIAL_SIGNAL_RE = re.compile(
+    r"\b(?:ai|artificial intelligence|agentic|llm|cloud|saas|enterprise|b2b|"
+    r"fintech|payments|banking|crypto|blockchain|cybersecurity|security|"
+    r"semiconductor|chip|gpu|compute|robotics|automation|autonomous|"
+    r"biotech|pharma|healthtech|medtech|energy|battery|solar|grid|ev|"
+    r"climate|logistics|supply chain|manufacturing|aerospace|space|quantum|"
+    r"startup|funding|series [a-d]|venture|acquisition|merger|ipo|revenue|"
+    r"earnings|market|regulation|compliance|infrastructure|software|"
+    r"developer|api|platform|analytics|data center|telehealth|industrial|"
+    r"commerce|retail|insurance|proptech|legaltech|edtech|agritech|defense)\b",
+    re.IGNORECASE,
+)
+
+_NOISE_SIGNAL_RE = re.compile(
+    r"\b(?:premier league|champions league|la liga|serie a|bundesliga|"
+    r"nba|nfl|mlb|nhl|fifa|uefa|world cup|super bowl|playoffs|quarterback|"
+    r"touchdown|hat trick|goalkeeper|striker|transfer window|grand prix|"
+    r"formula 1|ufc|boxing match|wimbledon|grand slam|olympics|kardashian|"
+    r"celebrity|red carpet|paparazzi|oscars|grammys|box office|reality tv|"
+    r"soap opera|gossip|tabloid|horoscope|astrology|lottery|powerball|"
+    r"homicide|murder trial|stabbing|car crash|shooting suspect|"
+    r"arrested for|weather forecast|traffic jam)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_published_at(raw_ts: Any) -> Optional[datetime]:
+    """Parses ISO-8601 or RFC 2822 timestamps into UTC-aware datetimes."""
+    s = str(raw_ts or "").strip()
+    if not s:
+        return None
+    iso_cand = s[:-1] + "+00:00" if s.endswith("Z") else s
+    try:
+        dt = datetime.fromisoformat(iso_cand)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(s[:19], fmt)
+            return dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    try:
+        dt = parsedate_to_datetime(s)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+    except Exception:
+        pass
+    return None
+
+
+def _truncate_text(text: Any, max_len: int) -> str:
+    """Strips HTML and truncates cleanly on word boundary within max_len."""
+    s = _strip_html(text)
+    if len(s) <= max_len:
+        return s
+    if max_len <= 3:
+        return s[:max_len]
+    cut = s[:max_len - 3].rstrip()
+    if " " in cut:
+        word_cut = cut.rsplit(" ", 1)[0]
+        if len(word_cut) >= int(max_len * 0.6):
+            cut = word_cut
+    return cut + "..."
+
+
+def _normalize_article_url(url: Any) -> str:
+    """Normalizes URL for deduplication (strips www., tracking params, trailing /)."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        p = urlparse(raw)
+    except Exception:
+        return ""
+    host = (p.netloc or "").lower().strip()
+    if not host:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    path = (p.path or "").rstrip("/")
+    kept_q = []
+    for k, v in parse_qsl(p.query or "", keep_blank_values=False):
+        kl = k.lower()
+        if kl.startswith("utm_") or kl in _TRACKING_QUERY_PARAMS:
+            continue
+        kept_q.append((k, v))
+    kept_q.sort()
+    qs = urlencode(kept_q)
+    return f"{host}{path}?{qs}" if qs else f"{host}{path}"
+
+
+def _title_signature(title: Any) -> str:
+    """Computes normalized title signature (strips trailing publisher and stopwords)."""
+    raw = str(title or "").strip().lower()
+    if not raw:
+        return ""
+    for sep in (" - ", " | "):
+        if sep in raw:
+            prefix, suffix = raw.rsplit(sep, 1)
+            if len(prefix.strip()) >= 15 and len(suffix.strip()) <= 35:
+                raw = prefix.strip()
+                break
+    tokens = re.findall(r"[a-z0-9]+", raw)
+    if len(tokens) >= 4:
+        filtered = [t for t in tokens if t not in _STOPWORDS]
+        if len(filtered) >= 2:
+            tokens = filtered
+    sig = "".join(tokens)[:60]
+    if sig:
+        return sig
+    return re.sub(r"[^a-z0-9]", "", raw)[:60]
+
+
+def _article_richness(article: dict) -> Tuple[int, int, int]:
+    """Scores article metadata richness so dedup keeps the richer description."""
+    desc_len = len(_strip_html(article.get("description") or ""))
+    cont_len = len(_strip_html(article.get("content") or ""))
+    has_url = 1 if article.get("url") else 0
+    return (desc_len, cont_len, has_url)
+
+
 def _dedupe(articles):
-    seen, unique = set(), []
+    """Deduplicates by normalized URL and title signature, keeping the richer article."""
+    unique: List[dict] = []
+    by_url: Dict[str, int] = {}
+    by_title: Dict[str, int] = {}
     for a in articles:
-        clean = re.sub(r"[^a-z0-9]", "", a["title"].lower())[:45]
-        if clean not in seen:
-            seen.add(clean)
-            unique.append(a)
+        if not isinstance(a, dict) or not str(a.get("title") or "").strip():
+            continue
+        u_key = _normalize_article_url(a.get("url"))
+        t_key = _title_signature(a.get("title"))
+        hit_idx = None
+        if u_key and u_key in by_url:
+            hit_idx = by_url[u_key]
+        elif t_key and t_key in by_title:
+            hit_idx = by_title[t_key]
+        if hit_idx is not None:
+            if _article_richness(a) > _article_richness(unique[hit_idx]):
+                unique[hit_idx] = a
+                if u_key:
+                    by_url[u_key] = hit_idx
+                if t_key:
+                    by_title[t_key] = hit_idx
+            continue
+        idx = len(unique)
+        unique.append(a)
+        if u_key:
+            by_url[u_key] = idx
+        if t_key:
+            by_title[t_key] = idx
     return unique
+
+
+def _filter_articles_by_freshness(articles: List[dict], cutoff: datetime) -> Tuple[List[dict], int]:
+    """Filters articles older than cutoff when publishedAt is parseable.
+    Retains original list if filtering would drop every article."""
+    if not articles:
+        return [], 0
+    fresh: List[dict] = []
+    stale_count = 0
+    for a in articles:
+        dt = _parse_published_at(a.get("publishedAt"))
+        if dt is None or dt >= cutoff:
+            fresh.append(a)
+        else:
+            stale_count += 1
+    if not fresh:
+        return list(articles), 0
+    return fresh, stale_count
+
+
+def _score_and_filter_articles(articles: List[dict], cutoff: datetime) -> Tuple[List[dict], int]:
+    """Filters pure non-commercial noise when commercial/neutral articles exist,
+    then ranks remaining articles by B2B commercial signal, richness, and recency."""
+    if not articles:
+        return [], 0
+    now = datetime.now(timezone.utc)
+    span_sec = max(1.0, (now - cutoff).total_seconds())
+    scored = []
+    non_noise = []
+    for idx, a in enumerate(articles):
+        text_blob = f"{a.get('title') or ''} {a.get('description') or ''}"
+        c_hits = len({m.group(0).lower() for m in _COMMERCIAL_SIGNAL_RE.finditer(text_blob)})
+        n_hits = len({m.group(0).lower() for m in _NOISE_SIGNAL_RE.finditer(text_blob)})
+        is_pure_noise = n_hits > 0 and c_hits == 0
+        dt = _parse_published_at(a.get("publishedAt"))
+        recency = 0.0
+        ts_val = 0.0
+        if dt is not None:
+            ts_val = dt.timestamp()
+            age = max(0.0, (now - dt).total_seconds())
+            recency = max(0.0, 1.0 - min(1.0, age / span_sec))
+        richness = min(len(_strip_html(a.get("description") or "")) / 160.0, 1.5)
+        rank_score = (c_hits * 3.0) - (n_hits * 4.0) + richness + recency
+        entry = (rank_score, ts_val, -idx, is_pure_noise, a)
+        scored.append(entry)
+        if not is_pure_noise:
+            non_noise.append(entry)
+    if non_noise:
+        filtered_noise_count = len(scored) - len(non_noise)
+        pool = non_noise
+    else:
+        filtered_noise_count = 0
+        pool = scored
+    pool.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return [item[4] for item in pool], filtered_noise_count
 
 
 def fetch_and_aggregate_news(time_range: str, fetch_depth: str,
@@ -937,15 +1155,28 @@ def fetch_and_aggregate_news(time_range: str, fetch_depth: str,
         all_articles.extend(_fallback_news_feed(time_range, deep))
         sources_succeeded.append("Global Breaking Feed (Curated Real-Time)")
 
-    unique = _dedupe(all_articles)
-    aggregated_text = "\n\n---\n\n".join(
-        (f"[Article {i}] Source: {a['source']}\nTitle: {a['title']}\nSummary: {a['description']}"
-         + (f"\nDetailed Content: {a['content']}" if deep and a.get("content") else ""))
-        for i, a in enumerate(unique, start=1)
-    )
+    raw_articles_count = len(all_articles)
+    fresh_articles, filtered_stale_count = _filter_articles_by_freshness(all_articles, date_limit)
+    unique = _dedupe(fresh_articles)
+    ranked, filtered_noise_count = _score_and_filter_articles(unique, date_limit)
+    selected = ranked[:_MAX_LLM_ARTICLES]
+
+    digest_blocks = []
+    for i, a in enumerate(selected, start=1):
+        desc = _truncate_text(a.get("description") or "", _MAX_DESC_CHARS)
+        block = f"[Article {i}] Source: {a['source']}\nTitle: {a['title']}\nSummary: {desc}"
+        if deep and a.get("content"):
+            cont = _truncate_text(a.get("content") or "", _MAX_CONTENT_CHARS)
+            if cont:
+                block += f"\nDetailed Content: {cont}"
+        digest_blocks.append(block)
+    aggregated_text = "\n\n---\n\n".join(digest_blocks)
 
     return {
-        "articles": unique,
+        "articles": selected,
+        "raw_articles_count": raw_articles_count,
+        "filtered_stale_count": filtered_stale_count,
+        "filtered_noise_count": filtered_noise_count,
         "sources_queried": sources_queried,
         "sources_succeeded": sources_succeeded,
         "sources_failed": sources_failed,
@@ -1026,9 +1257,10 @@ _GEMINI_SYSTEM = (
     'Your mandate is to analyze breaking global news, separate durable high-ACV B2B monetization verticals from '
     'short-lived media hype, and synthesize high-liquidity, brandable domain names designed for institutional resale.\n\n'
     'Institutional Naming & Underwriting Rules:\n'
-    '1. Exact TLD & Alignment: Every suggested domain MUST end with "{tld}" and fit the buyer ecosystem of that extension '
-    '(.com for category-defining B2B leaders, .ai for autonomous/applied AI, .io for developer/infra tools, .org for open protocols).\n'
-    '2. Length & Word Count: The SLD (before "{tld}") MUST NOT exceed {max_words} word(s) and should ideally stay between 4 and 14 characters.\n'
+    '1. Exact TLD & Non-Empty SLD (CRITICAL): Every suggested "domain" MUST be a valid second-level domain ending with "{tld}" '
+    '(e.g., "agentgrid{tld}"). NEVER return a bare TLD like "{tld}", an empty SLD, an SLD shorter than 3 characters, '
+    'an SLD identical to the TLD, subdomains, URLs, paths, or leading/trailing dots.\n'
+    '2. Length & Word Count: The SLD (before "{tld}") MUST be 3 to 24 characters (ideally 5 to 14 characters) and MUST NOT exceed {max_words} word(s).\n'
     '3. Radio-Test & Cleanliness: Names MUST pass the Radio Test (immediately pronounceable and unambiguous to spell when heard once). '
     'NEVER use hyphens ("-"), underscores, double awkward letters, or arbitrary numeric suffixes.\n'
     '4. Strict Anti-Trademark Filter: NEVER generate registered trademarks, Fortune 500 brand names, celebrity names, or confusingly similar '
@@ -1077,18 +1309,27 @@ def _clean_tld(tld: str) -> str:
 
 
 def _parse_llm_json(text: str) -> dict:
-    """Extracts and parses the JSON even if the model wraps it in a Markdown block."""
-    text = (text or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    try:
-        return json.loads(text)
-    except Exception:
-        m = re.search(r"\{.*\}", text, re.DOTALL)
-        if m:
-            return json.loads(m.group(0))
+    """Extracts and parses the JSON object even if wrapped in Markdown."""
+    raw = (text or "").strip()
+    if not raw:
         raise WinOError("AI response not parseable as JSON.")
+    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", raw, re.DOTALL)
+    cand = fence.group(1).strip() if fence else raw
+    parsed = None
+    try:
+        parsed = json.loads(cand)
+    except (ValueError, TypeError):
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+            except (ValueError, TypeError):
+                parsed = None
+        if parsed is None:
+            raise WinOError("AI response not parseable as JSON.")
+    if not isinstance(parsed, dict):
+        raise WinOError("AI response must be a JSON object.")
+    return parsed
 
 
 def _call_gemini_json(api_key: str, model: str, system_instruction: str, user_prompt: str) -> dict:
@@ -1378,9 +1619,145 @@ def _mock_gemini_result(aggregated_text: str, max_words: int, clean_tld: str, co
     }
 
 
+def _load_portfolio_domain_set() -> set:
+    """Read-only lookup of existing domain names in portfolio.db."""
+    data_dir = os.environ.get("CRM_DATA_DIR", "").strip() or _PROJECT_ROOT
+    db_path = os.path.join(data_dir, "portfolio.db")
+    if not os.path.isfile(db_path):
+        return set()
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        db_registry.track(conn)
+        rows = conn.execute("SELECT domain_name FROM domains").fetchall()
+        return {str(r[0]).strip().lower() for r in rows if r and r[0]}
+    except sqlite3.Error:
+        return set()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            finally:
+                db_registry.untrack(conn)
+
+
+def _validate_candidate_domain(raw_domain: Any, clean_tld: str) -> Optional[str]:
+    """Normalizes and strictly validates an LLM candidate domain.
+    Rejects bare TLDs ('.com'), empty/<3-char SLDs, SLD==TLD ('com.com'),
+    empty labels ('..'), leading/trailing dots, labels > 63 chars, and > 253 chars."""
+    if not isinstance(raw_domain, str):
+        return None
+    name = raw_domain.strip().lower()
+    name = re.sub(r"^https?://", "", name)
+    name = re.sub(r"/.*$", "", name).strip()
+    if not name or name == clean_tld:
+        return None
+    if name.startswith(".") or name.endswith(".") or ".." in name:
+        return None
+    if not re.fullmatch(r"[a-z0-9.-]+", name):
+        return None
+
+    if not name.endswith(clean_tld):
+        if "." in name:
+            name = re.sub(r"\.[a-z0-9]+$", "", name) + clean_tld
+        else:
+            name = name + clean_tld
+
+    if (
+        not name
+        or name == clean_tld
+        or name.startswith(".")
+        or name.endswith(".")
+        or ".." in name
+        or len(name) > 253
+        or not re.fullmatch(r"[a-z0-9.-]+", name)
+    ):
+        return None
+
+    labels = name.split(".")
+    if len(labels) < 2:
+        return None
+    for lbl in labels:
+        if not lbl or len(lbl) > 63 or lbl.startswith("-") or lbl.endswith("-"):
+            return None
+
+    sld = name[:-len(clean_tld)] if name.endswith(clean_tld) else name.rsplit(".", 1)[0]
+    tld_bare = clean_tld.lstrip(".")
+    if not sld or len(sld) < 3 or "." in sld or sld == tld_bare or sld == labels[-1]:
+        return None
+    return name
+
+
+_WINO_WHOIS_ORIGINAL = None
+_TEST_MODE_TRUTHY = ("1", "true", "yes", "on")
+
+
+def _is_test_mode() -> bool:
+    return os.environ.get("CRM_TEST_MODE", "").strip().lower() in _TEST_MODE_TRUTHY
+
+
+def _wino_whois_is_patched() -> bool:
+    return _WINO_WHOIS_ORIGINAL is not None and wino_whois is not _WINO_WHOIS_ORIGINAL
+
+
+def _availability_auto_enabled(flag: bool) -> bool:
+    """Free auto-availability is on by default outside the isolated test mode.
+
+    Under CRM_TEST_MODE=1 the network lookup only runs when wino_whois is
+    explicitly mocked/patched (zero-network guarantee for the test suite)."""
+    if not flag:
+        return False
+    if _wino_whois_is_patched():
+        return True
+    if _is_test_mode():
+        return False
+    return True
+
+
+def _wino_whois_method(who: Any) -> str:
+    who = who if isinstance(who, dict) else {}
+    text = str(who.get("details") or who.get("note") or "").lower()
+    if "doh" in text or "ns-first" in text or "ns record" in text:
+        return "doh"
+    if "rdap" in text:
+        return "rdap"
+    if "port 43" in text or "whois" in text:
+        return "whois43"
+    if str(who.get("status") or "").lower() in ("error", "invalid"):
+        return "validation"
+    return "unknown"
+
+
+def _whois_summary(who: Any) -> Dict[str, Any]:
+    who = who if isinstance(who, dict) else {}
+    detail = str(who.get("details") or who.get("note") or "")
+    status = str(who.get("status") or "unknown").strip().lower() or "unknown"
+    return {
+        "available": who.get("available"),
+        "status": status,
+        "method": _wino_whois_method(who),
+        "detail": detail,
+        "details": detail,
+        "registrar": who.get("registrar"),
+    }
+
+
+def _availability_rank(entry: Dict[str, Any]) -> int:
+    """Pre-sort key: Available -> In Portfolio -> Unknown -> Taken."""
+    if entry.get("in_portfolio"):
+        return 1
+    status = str((entry.get("whois") or {}).get("status") or "unknown").lower()
+    if status == "available":
+        return 0
+    if status == "taken":
+        return 3
+    return 2
+
+
 def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_count: int,
                      provider: Optional[str] = None, model: Optional[str] = None,
-                     evaluate_typesafe: bool = True, typesafe_model: Optional[str] = None) -> dict:
+                     evaluate_typesafe: bool = False, typesafe_model: Optional[str] = None,
+                     auto_check_availability: bool = True) -> dict:
     clean_tld = _clean_tld(tld)
     mock = os.getenv("WINO_GEMINI_MOCK", "") == "1"
 
@@ -1400,17 +1777,29 @@ def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_coun
             system_instruction, user_prompt, provider=provider, model=model
         )
 
+    if not isinstance(parsed, dict):
+        raise WinOError("AI response must be a JSON object.")
+
+    raw_items = parsed.get("domains")
+    if not isinstance(raw_items, list):
+        raw_items = []
+
+    portfolio_names = _load_portfolio_domain_set()
     domains = []
     pending_typesafe_evals = []
     filtered_high_risk_count = 0
-    for idx, item in enumerate(parsed.get("domains") or []):
-        name = str(item.get("domain") or "").strip().lower()
-        name = re.sub(r"https?://", "", name).replace("/", "")
-        if not name.endswith(clean_tld):
-            name = re.sub(r"\.[a-z0-9]+$", "", name) + clean_tld
-        if not re.fullmatch(r"[a-z0-9.-]+", name):
+    rejected_invalid_count = 0
+    seen_domains = set()
+
+    for idx, item in enumerate(raw_items):
+        if not isinstance(item, dict):
+            rejected_invalid_count += 1
             continue
-        sld_part = name.rsplit(".", 1)[0]
+        name = _validate_candidate_domain(item.get("domain"), clean_tld)
+        if not name:
+            rejected_invalid_count += 1
+            continue
+        sld_part = name[:-len(clean_tld)] if name.endswith(clean_tld) else name.rsplit(".", 1)[0]
         if not mock and "-" in sld_part:
             filtered_high_risk_count += 1
             continue
@@ -1421,6 +1810,10 @@ def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_coun
         if tm_risk == "high":
             filtered_high_risk_count += 1
             continue
+
+        if name in seen_domains:
+            continue
+        seen_domains.add(name)
 
         est_bin = None
         raw_bin = item.get("estimated_retail_bin")
@@ -1437,6 +1830,7 @@ def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_coun
 
         dom_entry: Dict[str, Any] = {
             "domain": name,
+            "in_portfolio": name in portfolio_names,
             "reasoning": str(item.get("reasoning") or inv_thesis),
             "trendTopic": str(item.get("trendTopic") or "Global News Trend"),
             "newsSourceReference": str(item.get("newsSourceReference") or "") or None,
@@ -1444,7 +1838,8 @@ def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_coun
             "buyer_persona": buyer_persona,
             "estimated_retail_bin": est_bin,
             "trademark_risk": tm_risk,
-            "typesafe_eval": None
+            "typesafe_eval": None,
+            "whois": None
         }
 
         # TypeSafe AI System One decisional evaluation (Jev):
@@ -1539,23 +1934,51 @@ def generate_domains(aggregated_text: str, max_words: int, tld: str, domain_coun
                 "is_mock": False
             }
 
+    # Free availability check (DoH / RDAP / WHOIS port 43) on every validated
+    # candidate, executed in a bounded pool (max 4 workers). Each candidate
+    # receives a compact whois summary and the list is pre-sorted:
+    # Available -> In Portfolio -> Unknown -> Taken.
+    if domains and _availability_auto_enabled(auto_check_availability):
+        def _whois_for_entry(entry):
+            dom_name = entry["domain"]
+            try:
+                who = wino_whois(dom_name)
+            except Exception as e:
+                who = {"domain": dom_name, "available": None,
+                       "status": "error", "details": str(e)[:160]}
+            return _whois_summary(who)
+
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            whois_summaries = list(pool.map(_whois_for_entry, domains))
+        for entry, summary in zip(domains, whois_summaries):
+            entry["whois"] = summary
+        domains.sort(key=_availability_rank)
+
     if not domains:
         raise WinOError("The AI model returned no valid domain: try again with other news.")
 
+    raw_trends = parsed.get("extractedTrends")
+    extracted_trends = [str(t) for t in raw_trends] if isinstance(raw_trends, list) else []
+    exec_summary = parsed.get("executiveSummary")
+    executive_summary = str(exec_summary) if isinstance(exec_summary, str) and exec_summary.strip() else "Macro analysis of trending global headlines."
+
     return {
         "domains": domains,
-        "extractedTrends": parsed.get("extractedTrends") or [],
-        "executiveSummary": parsed.get("executiveSummary") or "Macro analysis of trending global headlines.",
+        "extractedTrends": extracted_trends,
+        "executiveSummary": executive_summary,
         "filtered_high_risk_count": filtered_high_risk_count,
+        "rejected_invalid_count": rejected_invalid_count,
         "ai_used": {"provider": used_pid, "model": used_model},
-        "typesafe_active": TYPESAFE.is_configured() or mock
+        "typesafe_active": bool(evaluate_typesafe) and (TYPESAFE.is_configured() or mock)
     }
 
 
 def wino_generate(time_range="24h", fetch_depth="light", max_words=2, tld=".com",
                   domain_count=10, provider=None, model=None,
-                  evaluate_typesafe=True, typesafe_model=None,
-                  news_providers=None, news_strategy="all_selected") -> dict:
+                  evaluate_typesafe=False, typesafe_model=None,
+                  news_providers=None, news_strategy="all_selected",
+                  auto_check_availability=True) -> dict:
     time_range = time_range if time_range in ("24h", "week", "month") else "24h"
     fetch_depth = fetch_depth if fetch_depth in ("light", "deep") else "light"
     max_words = max(1, min(4, int(max_words or 2)))
@@ -1573,13 +1996,17 @@ def wino_generate(time_range="24h", fetch_depth="light", max_words=2, tld=".com"
     analysis = generate_domains(
         news["aggregated_text"], max_words, tld, domain_count,
         provider=provider, model=model,
-        evaluate_typesafe=evaluate_typesafe, typesafe_model=typesafe_model
+        evaluate_typesafe=evaluate_typesafe, typesafe_model=typesafe_model,
+        auto_check_availability=auto_check_availability
     )
 
     return {
         **analysis,
         "news_summary": {
             "articlesCount": len(news["articles"]),
+            "rawArticlesCount": news.get("raw_articles_count", len(news["articles"])),
+            "filteredStaleCount": news.get("filtered_stale_count", 0),
+            "filteredNoiseCount": news.get("filtered_noise_count", 0),
             "sourcesQueried": news["sources_queried"],
             "sourcesSucceeded": news["sources_succeeded"],
             "sourcesFailed": news["sources_failed"],
@@ -1597,6 +2024,7 @@ def wino_generate(time_range="24h", fetch_depth="light", max_words=2, tld=".com"
             "provider": analysis["ai_used"]["provider"],
             "model": analysis["ai_used"]["model"],
             "evaluate_typesafe": evaluate_typesafe,
+            "auto_check_availability": bool(auto_check_availability),
             # Generation traceability (sources + strategy).
             "news_strategy": news["strategy"],
             "news_providers": news_providers,
@@ -1757,12 +2185,20 @@ def wino_whois(raw_domain: str) -> dict:
     domain = _normalize_domain(raw_domain)
     checked_at = datetime.now(timezone.utc).isoformat()
 
-    if not domain or "." not in domain or domain.startswith(".") or domain.endswith("."):
+    if (
+        not domain
+        or "." not in domain
+        or domain.startswith(".")
+        or domain.endswith(".")
+        or ".." in domain
+        or len(domain) > 253
+        or any(not lbl or len(lbl) > 63 for lbl in domain.split("."))
+    ):
         return {
             "domain": raw_domain,
             "available": False,
             "status": "error",
-            "details": "Invalid domain format (must contain a TLD).",
+            "details": "Invalid domain format (must contain a valid SLD and TLD).",
             "checkedAt": checked_at
         }
 
@@ -1859,6 +2295,9 @@ def wino_whois(raw_domain: str) -> dict:
         "details": "All registries queried without a conclusive answer (timeout, rate limit or unsupported TLD). Verify manually.",
         "checkedAt": checked_at
     }
+
+
+_WINO_WHOIS_ORIGINAL = wino_whois
 
 
 # === DOMAIN COMBINER 100X (WORD BANKS + GENERATOR + PARALLEL CHECKS) ===
@@ -2043,12 +2482,16 @@ def _local_combiner_score(domain_name: str, left_w: str, right_w: str, tld: str)
 
 
 def wino_combine_and_check(left_words, right_words, tld=".com",
-                           evaluate_typesafe=False, typesafe_model=None) -> dict:
+                           use_typesafe: bool = False, typesafe_model=None,
+                           evaluate_typesafe: Optional[bool] = None) -> dict:
     """Domain Combiner 100x: up to 100 left+right+tld combinations.
     Step 1: portfolio.db deduplication (READ ONLY).
     Step 2: parallel verification (wino_whois, 6 workers) - NS-first DoH 3s,
               direct registry RDAP (.com/.net/.org), WHOIS port 43 (.si etc.).
-    Step 3: deterministic local scoring + optional TypeSafe Jev (max 10 available)."""
+    Step 3: deterministic local scoring + optional TypeSafe Jev (opt-in only,
+              max 10 available). evaluate_typesafe is kept as a legacy alias."""
+    if evaluate_typesafe is not None:
+        use_typesafe = bool(evaluate_typesafe)
     started = time.time()
 
     def _clean_list(items):
@@ -2130,7 +2573,11 @@ def wino_combine_and_check(left_words, right_words, tld=".com",
     def _check_one(item):
         base, dom = item
         try:
-            who = wino_whois(dom)
+            if _is_test_mode() and not _wino_whois_is_patched():
+                who = {"domain": dom, "available": None, "status": "unknown",
+                       "details": "Availability lookup skipped in test mode (CRM_TEST_MODE=1)."}
+            else:
+                who = wino_whois(dom)
         except Exception as e:
             who = {"domain": dom, "available": None, "status": "error", "details": str(e)[:160]}
         if who.get("status") == "available":
@@ -2158,7 +2605,7 @@ def wino_combine_and_check(left_words, right_words, tld=".com",
     unknown_cnt = sum(1 for r in results if r["status"] not in ("available", "taken", "in_portfolio"))
 
     # Step 3: optional TypeSafe Jev on the best available (max 10, transparent local fallback).
-    if evaluate_typesafe:
+    if use_typesafe:
         try:
             if TYPESAFE.is_configured():
                 avail_results = [r for r in results if r["status"] == "available"]

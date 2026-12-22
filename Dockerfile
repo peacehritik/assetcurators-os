@@ -16,7 +16,7 @@ LABEL org.opencontainers.image.title="AssetCurators OS" \
       org.opencontainers.image.vendor="AssetCurators" \
       org.opencontainers.image.url="https://www.linkedin.com/in/hafid-baslam/" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0" \
-      org.opencontainers.image.version="1.0.0"
+      org.opencontainers.image.version="1.1.0"
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \

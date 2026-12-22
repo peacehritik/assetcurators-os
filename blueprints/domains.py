@@ -6,7 +6,7 @@ from flask import Blueprint
 from cloudflare import CloudflareClient
 from datetime import datetime, timezone
 from registrars import RegistrarManager
-from app import AFTERNIC, ATOM, CLOUDFLARE, DNRATER, HUB_DYNADOT, SALES_LANDER_COMMISSION_NOTES, SALES_LANDER_KEYS, SEDO, SELLERHUB, _MARKETPLACE_KEYS, _alerts_last_seen, _apply_sales_lander_for_domain, _build_sedo_offer_url, _calibrate_prices, _cascade_delist_everywhere, _detect_ns_lander_provider, _enqueue_pending_delist, _finalize_or_retry_delist, _cloudflare_locked, _get_financial_defaults, _get_txt_overview, _https_lander_badge, _JobRejectedError, _job_rejected_response, _job_start, _load_enriched_portfolio_from_db, _norm_ns_set, _record_price_history, _resolve_sales_lander_display, _resolve_txt_push_route, _restore_to_base_ns, _run_lander_set_single, _run_omni_alignment, _run_truth_verification, _validate_price_invariant, _omni_alignment_fingerprint, app, audit_dns, get_db, normalize_domain_name, row_to_dict
+from app import AFTERNIC, ATOM, CLOUDFLARE, DNRATER, HUB_DYNADOT, SALES_LANDER_COMMISSION_NOTES, SALES_LANDER_KEYS, SEDO, SELLERHUB, _MARKETPLACE_KEYS, _alerts_last_seen, _apply_sales_lander_for_domain, _atom_premium_lock_error, _build_sedo_offer_url, _calibrate_prices, _cascade_delist_everywhere, _cf_lock_error, _cf_ns_change_blocked, _detect_ns_lander_provider, _enqueue_pending_delist, _finalize_or_retry_delist, _cloudflare_locked, _get_financial_defaults, _get_txt_overview, _https_lander_badge, _is_atom_nameserver_set, _is_atom_premium_active, _JobRejectedError, _job_rejected_response, _job_start, _load_enriched_portfolio_from_db, _norm_ns_set, _ns_locked_error, _record_price_history, _resolve_sales_lander_display, _resolve_txt_push_route, _restore_to_base_ns, _run_lander_set_single, _run_omni_alignment, _run_truth_verification, _validate_price_invariant, _omni_alignment_fingerprint, app, audit_dns, get_db, normalize_domain_name, row_to_dict
 from blueprints.portfolio import api_add_domain
 
 bp = Blueprint('domains', __name__)
@@ -43,21 +43,15 @@ def api_domain_toggle_ns_lock(domain_name):
         row = cursor.execute("SELECT id, registrar, current_nameservers FROM domains WHERE domain_name = ?", (clean,)).fetchone()
         if not row:
             return jsonify({'error': 'Domain not found'}), 404
-        # Cloudflare airtightness: the NS lock is PERMANENT on a CF domain
-        # (ns_locked=0 -> 403, the CRM never touches the zone delegation),
-        # but records_unlocked = 0 or 1 is an explicit operator choice: it
-        # only gates the manual A/CNAME/MX/AAAA/TXT writes on the Cloudflare
-        # API (NS records stay strictly locked).
+        # Cloudflare zones default to ns_locked=1 on initial discovery, and
+        # the operator may explicitly lock (1) or unlock (0) nameservers.
+        # records_unlocked independently gates manual A/CNAME/MX/AAAA/TXT.
         _, is_cf = _cloudflare_locked(cursor, row['id'])
-        if is_cf and ns_locked == 0:
-            return jsonify({'error': 'Cloudflare domain: ns_locked cannot be disabled (Nameservers are locked by Cloudflare protection)'}), 403
-        if is_cf:
-            ns_locked = 1
         cursor.execute("UPDATE domains SET ns_locked = ?, records_unlocked = ? WHERE id = ?", (ns_locked, records_unlocked, row['id']))
         audit_dns(conn, row['id'], 'ns_lock_updated', row['registrar'] or 'System',
-                  {'ns_locked': ns_locked, 'records_unlocked': records_unlocked, 'ns': row['current_nameservers']}, 'success')
+                  {'ns_locked': ns_locked, 'records_unlocked': records_unlocked, 'is_cloudflare': bool(is_cf), 'ns': row['current_nameservers']}, 'success')
         conn.commit()
-        return jsonify({'success': True, 'domain': clean, 'ns_locked': ns_locked, 'records_unlocked': records_unlocked})
+        return jsonify({'success': True, 'domain': clean, 'ns_locked': ns_locked, 'records_unlocked': records_unlocked, 'is_cloudflare': bool(is_cf)})
     finally:
         conn.close()
 
@@ -68,6 +62,7 @@ def api_domains_bulk_ns_lock():
     names = data.get('domains') or []
     ns_locked = 1 if data.get('ns_locked') in (1, True, '1', 'true') else 0
     records_unlocked = 1 if data.get('records_unlocked') in (1, True, '1', 'true') else 0
+    allow_cf_unlock = data.get('allow_cloudflare_unlock') in (1, True, '1', 'true')
     conn = get_db()
     try:
         cursor = conn.cursor()
@@ -80,17 +75,14 @@ def api_domains_bulk_ns_lock():
             row = cursor.execute("SELECT id FROM domains WHERE domain_name = ?", (clean,)).fetchone()
             if not row:
                 continue
-            # Cloudflare airtightness: ns_locked=0 is never applied on a CF
-            # domain (skipped + counted in skipped_cloudflare);
-            # ns_locked=1 + records_unlocked=0/1 is a valid operator state
-            # and IS applied.
+            # Guardrail: bulk unlock of Cloudflare domains requires explicit
+            # allow_cloudflare_unlock=true; otherwise CF domains are skipped.
             _, is_cf = _cloudflare_locked(cursor, row['id'])
-            if is_cf and ns_locked == 0:
+            if is_cf and ns_locked == 0 and not allow_cf_unlock:
                 skipped_cloudflare += 1
                 continue
-            ns_to_save = 1 if is_cf else ns_locked
             cursor.execute("UPDATE domains SET ns_locked = ?, records_unlocked = ? WHERE domain_name = ?",
-                           (ns_to_save, records_unlocked, clean))
+                           (ns_locked, records_unlocked, clean))
             updated += 1
         conn.commit()
         resp = {'success': True, 'updated': updated, 'ns_locked': ns_locked}
@@ -112,9 +104,14 @@ def api_domain_restore_ns(domain_id):
         if not row:
             return jsonify({'error': 'Domain not found'}), 404
         domain = row_to_dict(row)
-        _, is_cf = _cloudflare_locked(cursor, domain_id)
-        if is_cf:
-            return jsonify({'success': False, 'error': 'Domain on Cloudflare: nameservers locked (protection rule)', 'steps': []}), 400
+        _cf_name, _ns_blk, _ns_reason = _cf_ns_change_blocked(cursor, domain_id)
+        if _ns_blk:
+            if _ns_reason in ('cf_locked', 'cf_unverified'):
+                return _cf_lock_error(_cf_name)
+            return _ns_locked_error(domain['domain_name'])
+        base_list = [n.strip() for n in (domain.get('base_nameservers') or '').split(',') if n.strip()]
+        if _is_atom_premium_active(cursor, domain['domain_name']) and not _is_atom_nameserver_set(base_list):
+            return _atom_premium_lock_error(domain['domain_name'])
         adapter = RegistrarManager.get_adapter(domain.get('registrar') or '')
         api_status = (adapter.check_api_status() if (adapter and adapter.is_configured())
                       else {'status': 'not_configured', 'message': 'Registrar API not connected'})
@@ -165,15 +162,10 @@ def _domain_full_update_core(conn, clean, data):
     if not row:
         return 404, {'error': 'Domain not found'}, None
 
-    # Cloudflare airtightness - a CF domain cannot disable ns_locked nor
-    # carry an active sales_lander (page served by CF). records_unlocked is
-    # an explicit operator toggle: it only gates the manual A/CNAME/MX/AAAA/
-    # TXT writes on the Cloudflare API (NS records stay strictly locked).
+    # Cloudflare guard: never allow an active sales_lander on a CF domain
+    # (page served by CF). Operator ns_locked (0 or 1) is respected.
     _, is_cf = _cloudflare_locked(cursor, row['id'])
     if is_cf:
-        if 'ns_locked' in data and data['ns_locked'] is not None:
-            if not (data['ns_locked'] in (1, True, '1', 'true')):
-                return 403, {'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}, None
         if 'sales_lander' in data and data['sales_lander'] is not None:
             if str(data['sales_lander']).strip().lower() not in ('', 'none'):
                 return 403, {'error': 'Cloudflare domain: cannot set an active sales_lander (sales page served by Cloudflare)'}, None
@@ -968,21 +960,25 @@ def api_domain_set_lander(domain_name):
         domain = row_to_dict(row)
         _, is_cf = _cloudflare_locked(cursor, domain['id'])
         if is_cf:
-            cf_err = f'Forbidden: {clean} is on Cloudflare (active website, sales lander forbidden).'
-            cf_step = [{'step': 'cloudflare_guard', 'status': 'failed', 'detail': cf_err}]
-            return jsonify({
-                'success': False,
-                'status': 403,
-                'error': cf_err,
-                'domain': clean,
-                'lander': lander,
-                'lander_status': 'blocked_cloudflare',
-                'strategy': strategy,
-                'https_mode': 'none',
-                'commission_note': SALES_LANDER_COMMISSION_NOTES.get(lander, ''),
-                'blocking_lock': None,
-                'steps': cf_step,
-            }), 403
+            cf_blk = True
+            if strategy == 'ns_takeover':
+                _, cf_blk, _ = _cf_ns_change_blocked(cursor, domain['id'])
+            if cf_blk:
+                cf_err = f'Forbidden: {clean} is on Cloudflare (active website, sales lander forbidden).'
+                cf_step = [{'step': 'cloudflare_guard', 'status': 'failed', 'detail': cf_err}]
+                return jsonify({
+                    'success': False,
+                    'status': 403,
+                    'error': cf_err,
+                    'domain': clean,
+                    'lander': lander,
+                    'lander_status': 'blocked_cloudflare',
+                    'strategy': strategy,
+                    'https_mode': 'none',
+                    'commission_note': SALES_LANDER_COMMISSION_NOTES.get(lander, ''),
+                    'blocking_lock': None,
+                    'steps': cf_step,
+                }), 403
         if not async_job:
             raw_res = _apply_sales_lander_for_domain(
                 conn, domain, lander,
@@ -1005,7 +1001,7 @@ def api_domain_set_lander(domain_name):
                 }
             if not res.get('ok'):
                 code = int(res.get('http_status') or 400)
-                return jsonify({
+                err_payload = {
                     'success': False,
                     'status': code,
                     'error': res.get('error'),
@@ -1022,7 +1018,10 @@ def api_domain_set_lander(domain_name):
                     'lander_ns_provider': res.get('lander_ns_provider') or '',
                     'lander_active_label': res.get('lander_active_label') or '',
                     'catchall_impacted_by_ns': bool(res.get('catchall_impacted_by_ns', False)),
-                }), code
+                }
+                if res.get('code'):
+                    err_payload['code'] = res['code']
+                return jsonify(err_payload), code
             resp_ok = {
                 'success': True,
                 'domain': clean,
@@ -1364,7 +1363,25 @@ def api_domain_advanced_marketplace(domain_name):
                     steps.append({'step': 'afternic_lto', 'status': 'warning', 'detail': str(e)[:140]})
             else:
                 steps.append({'step': 'afternic_lto', 'status': 'warning', 'detail': 'Afternic API not configured'})
-            if HUB_DYNADOT.is_configured():
+            is_native_dy = (d.get('registrar') or '').strip().lower() == 'dynadot'
+            if is_native_dy:
+                dy_ad = RegistrarManager.get_adapter('Dynadot')
+                if dy_ad.is_configured() and hasattr(dy_ad, 'set_for_sale'):
+                    try:
+                        dy_ad.set_for_sale(
+                            clean,
+                            price_bin,
+                            min_offer_price=price_min,
+                            installment='Yes' if lto_on else None,
+                            maximum_installments=min(lto_months, 12) if lto_on else None,
+                        )
+                        steps.append({'step': 'dynadot_lto', 'status': 'ok',
+                                      'detail': f"Dynadot native Installments {'enabled' if lto_on else 'disabled'} ({min(lto_months, 12)} months)"})
+                    except Exception as e:
+                        steps.append({'step': 'dynadot_lto', 'status': 'warning', 'detail': str(e)[:140]})
+                else:
+                    steps.append({'step': 'dynadot_lto', 'status': 'warning', 'detail': 'Dynadot API3 not configured'})
+            elif HUB_DYNADOT.is_configured():
                 try:
                     HUB_DYNADOT.configure_lease_to_own(clean, price_usd=price_bin, enabled=lto_on, max_installments=min(lto_months, 36), min_offer_price=price_min)
                     steps.append({'step': 'dynadot_lto', 'status': 'ok', 'detail': f"Dynadot Installments {'enabled' if lto_on else 'disabled'} ({min(lto_months, 36)} months)"})

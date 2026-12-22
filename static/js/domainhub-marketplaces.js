@@ -143,7 +143,7 @@
                     html += '<tr style="border-top:1px solid var(--dh-border);">' +
                         '<td style="padding:8px 12px; font-weight:600;">' + escapeHtml(it.domain_name) +
                         '<div style="font-size:11px; color:var(--dh-text-muted); font-weight:400;">' +
-                        escapeHtml(it.registrar || "-") + (it.is_cloudflare ? ' <span style="color:#0e7490;">(Cloudflare-locked)</span>' : "") +
+                        escapeHtml(it.registrar || "-") + (it.is_cloudflare ? ' <span style="color:#0e7490;">(Cloudflare)</span>' : "") +
                         "</div></td>" +
                         "<td style=\"padding:8px 12px;\">" + escapeHtml(formatUsd(crm)) + "</td>" +
                         "<td style=\"padding:8px 12px;\">" +

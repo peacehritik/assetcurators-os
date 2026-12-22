@@ -524,7 +524,7 @@ def tool_portfolio_overview():
         out['cloudflare'] = conn.execute(
             "SELECT COUNT(*) FROM domains WHERE status='Actif' AND (dns_provider='Cloudflare' OR current_nameservers LIKE '%.ns.cloudflare.com%')").fetchone()[0]
         out['ns_locked_count'] = conn.execute(
-            "SELECT COUNT(*) FROM domains WHERE status='Actif' AND (ns_locked=1 OR dns_provider='Cloudflare' OR current_nameservers LIKE '%.ns.cloudflare.com%')").fetchone()[0]
+            "SELECT COUNT(*) FROM domains WHERE status='Actif' AND ns_locked=1").fetchone()[0]
         px = conn.execute(
             "SELECT COUNT(*), MIN(buy_now_price), MAX(buy_now_price), AVG(buy_now_price), SUM(buy_now_price) "
             "FROM domains WHERE status='Actif' AND buy_now_price IS NOT NULL"
@@ -2133,7 +2133,12 @@ def _propose_update_domain(args, user='unknown'):
         if b_f in args and args[b_f] is not None:
             val = 1 if args[b_f] in (1, True, '1', 'true') else 0
             if b_f == 'ns_locked' and val == 0 and _row_is_cloudflare(d):
-                return {'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}
+                payload['is_cloudflare'] = True
+                payload['cloudflare_warning'] = (
+                    f'Cloudflare warning: unlocking nameservers (ns_locked=0) on {domain} '
+                    f'allows changing NS away from Cloudflare (HIGH_RISK).'
+                )
+                rows_detail.append('cloudflare_warning: unlocking NS on active Cloudflare zone')
             payload[b_f] = val
             rows_detail.append(f"{b_f}: {val}")
     if args.get('save_and_align') in (1, True, '1', 'true'):
@@ -2306,13 +2311,18 @@ def _propose_switch_lander(args, user='unknown'):
         return {'error': f'{domain} not found in portfolio.db'}
     if (d.get('status') or '') == 'Vendu':
         return {'error': f'{domain} is Sold: Sales Page useless'}
-    locked, reason = _is_domain_locked(d)
-    if lander != 'none' and locked:
-        return {'error': f'{domain}: {reason} - Sales Page modification blocked'}
     strategy = str(args.get('strategy') or 'dns_safe').strip().lower()
     if strategy not in ('dns_safe', 'ns_takeover'):
         return {'error': f'switch_https_lander: invalid strategy {strategy} (expected dns_safe or ns_takeover)'}
     allow_ns = args.get('allow_ns_change') in (True, 1, '1', 'true')
+    is_cf = _row_is_cloudflare(d)
+    if is_cf:
+        if lander != 'none' and strategy != 'ns_takeover':
+            return {'error': f'{domain}: Cloudflare (active website - dns_safe Sales Landers are blocked; unlock NS and use ns_takeover with allow_ns_change=True to switch NS away from Cloudflare)'}
+    else:
+        locked, reason = _is_domain_locked(d)
+        if lander != 'none' and locked:
+            return {'error': f'{domain}: {reason} - Sales Page modification blocked'}
     payload = {
         'domain': domain,
         'domain_id': d['id'],
@@ -2338,6 +2348,12 @@ def _propose_switch_lander(args, user='unknown'):
         cur_ns_str = str(d.get('current_nameservers') or '').strip() or '(default registrar NS)'
         target_ns_str = ', '.join(target_ns)
         ca_warn = _build_ns_catchall_warning(d, target_ns, lander)
+        if is_cf:
+            ca_warn = (
+                f'Cloudflare warning: {domain} currently uses Cloudflare nameservers (active website). '
+                f'Switching nameservers to {lander} will move DNS away from Cloudflare and can take an active site offline. '
+                + ca_warn
+            )
         payload['current_nameservers'] = cur_ns_str
         payload['target_nameservers'] = target_ns_str
         payload['catchall_warning'] = ca_warn
@@ -3455,14 +3471,20 @@ def _propose_restore_ns(args, user='unknown'):
     row = _domain_row_dict(d)
     if not row:
         return {'error': f'{d} not found in portfolio.db'}
-    if _row_is_cloudflare(row):
-        return {'error': f'Cloudflare domain: nameservers for {d} are locked and cannot be restored from the CRM'}
+    if int(row.get('ns_locked') or 0) == 1:
+        return {'error': f'{d}: ns_locked=1 (unlock nameservers first before restoring base NS)'}
     cur_ns_str = str(row.get('current_nameservers') or '').strip() or '(default registrar NS)'
     base_ns_str = str(row.get('base_nameservers') or '').strip() or '(registrar default)'
     warn = (
         f'Restoring base nameservers on {d} removes active marketplace NS takeover. '
         f'PurelyMail Catch-All and registrar TXT records can be re-enabled/verified once propagation completes.'
     )
+    if _row_is_cloudflare(row):
+        warn = (
+            f'Cloudflare warning: {d} currently uses Cloudflare nameservers (active website). '
+            f'Restoring base nameservers moves DNS away from Cloudflare and can take an active site offline. '
+            + warn
+        )
     payload = {
         'domain': d,
         'domain_id': row['id'],
@@ -3511,13 +3533,18 @@ def _propose_ns_lock(args, user='unknown'):
         return {'error': 'toggle_ns_lock: ns_locked must be 0 or 1'}
     if recs is not None and recs not in (0, 1):
         return {'error': 'toggle_ns_lock: records_unlocked must be 0 or 1'}
-    # Cloudflare domains keep their NS lock (records_unlocked can be toggled).
-    if _row_is_cloudflare(row):
-        if ns_locked == 0:
-            return {'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}
-        if ns_locked is None:
-            ns_locked = 1
+    # Cloudflare domains default to ns_locked=1 on discovery; operator can
+    # toggle ns_locked (0 or 1) via HIGH_RISK card confirmation, and
+    # records_unlocked independently gates manual CF DNS record writes.
+    is_cf = _row_is_cloudflare(row)
     payload = {'domain': d, 'domain_id': row['id'], 'ns_locked': ns_locked, 'records_unlocked': recs}
+    if is_cf and ns_locked == 0:
+        payload['is_cloudflare'] = True
+        payload['cloudflare_warning'] = (
+            f'Cloudflare warning: {d} is an active Cloudflare zone. Unlocking nameservers (ns_locked=0) '
+            f'allows changing or restoring NS away from Cloudflare (HIGH_RISK).'
+        )
+        return _insert_action(d, 'toggle_ns_lock', payload, user, rows=[payload])
     return _insert_action(d, 'toggle_ns_lock', payload, user)
 
 
@@ -3958,27 +3985,20 @@ def _propose_wino_news(args, user='unknown'):
 
 
 def _exec_ns_lock(conn, p, user):
-    # Fresh read at execution time: the lock state is re-verified now, not at
-    # proposal time (a domain may have become Cloudflare-protected in between).
+    # Fresh read at execution time: verify domain still exists before updating.
     cur = conn.execute(
         "SELECT registrar, dns_provider, current_nameservers FROM domains WHERE id = ?",
         (p['domain_id'],))
     row = cur.fetchone()
     if not row:
         return {'error': f"Domain id {p['domain_id']} not found"}
-    row = dict(zip([c[0] for c in cur.description], row))
-    is_cf = _row_is_cloudflare(row)
-    if is_cf and p.get('ns_locked') == 0:
-        return {'success': False,
-                'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}
     upds, args = [], []
-    eff_ns_locked = 1 if is_cf else p.get('ns_locked')
-    if eff_ns_locked is not None:
+    if p.get('ns_locked') is not None:
         upds.append('ns_locked = ?')
-        args.append(eff_ns_locked)
+        args.append(int(p['ns_locked']))
     if p.get('records_unlocked') is not None:
         upds.append('records_unlocked = ?')
-        args.append(p['records_unlocked'])
+        args.append(int(p['records_unlocked']))
     if not upds:
         return {'error': 'No field to modify'}
     args.append(p['domain_id'])
@@ -4439,9 +4459,10 @@ def _propose_manage_domain_nameservers(args, user='unknown'):
     row = _domain_row_dict(d)
     if not row:
         return {'error': f'{d} not found in portfolio.db'}
-    if _row_is_cloudflare(row):
-        return {'error': f'Cloudflare domain: nameservers for {d} are locked and cannot be modified from the CRM'}
+    is_cf = _row_is_cloudflare(row)
     if int(row.get('ns_locked') or 0) == 1:
+        if is_cf:
+            return {'error': f'{d}: ns_locked=1 on Cloudflare domain (unlock nameservers first via HIGH_RISK card if allowed)'}
         return {'error': f'{d}: ns_locked=1 (unlock nameservers first if allowed)'}
     action = str(a.get('action') or 'set_nameservers').strip().lower()
     if action not in ('set_nameservers', 'set_base_ns'):
@@ -4476,6 +4497,12 @@ def _propose_manage_domain_nameservers(args, user='unknown'):
         warn = f'Stores base_nameservers ({target_ns_str}) for 1-click rollback without changing live NS.'
     else:
         warn = _build_ns_catchall_warning(row, ns_list, mp_preset or 'custom')
+    if is_cf:
+        warn = (
+            f'Cloudflare warning: {d} currently uses Cloudflare nameservers (active website). '
+            f'Changing nameservers moves DNS away from Cloudflare and can take an active site offline. '
+            + warn
+        )
     payload = {
         'domain': d,
         'domain_id': row['id'],
@@ -4494,8 +4521,8 @@ def _exec_manage_domain_nameservers(conn, p, user):
     row = _domain_row_dict(d)
     if not row:
         return {'success': False, 'error': f'{d} not found'}
-    if _row_is_cloudflare(row):
-        return {'success': False, 'error': f'Cloudflare domain: nameservers for {d} are locked'}
+    if int(row.get('ns_locked') or 0) == 1:
+        return {'success': False, 'error': f'{d}: ns_locked=1 (nameservers are locked)'}
     did = row['id']
     if p.get('action') == 'set_base_ns':
         fn = _DEPS.get('dns_set_base_ns')
@@ -5026,9 +5053,6 @@ def _exec_update_domain(conn, p, user):
     if not row:
         return {'error': f'{dname} not found'}
     dom_cf = {'registrar': row[5], 'dns_provider': row[6], 'current_nameservers': row[7]}
-    if p.get('ns_locked') in (0, False, '0', 'false') and _row_is_cloudflare(dom_cf):
-        return {'success': False,
-                'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}
     did = row[0]
     prev_status = row[8]
     upds, args = [], []
@@ -6016,9 +6040,9 @@ def _all_tools_metadata():
                   'params': {'archive_ids': 'string (csv) or list'}, 'is_write': True})
     tools.append({'name': 'snapshots_and_weekly_report', 'desc': 'PROPOSES snapshots + weekly report (list|take|preview|send).',
                   'params': {'action': 'string (list_snapshots|take_snapshot|preview_weekly|send_weekly)'}, 'is_write': True})
-    tools.append({'name': 'restore_base_nameservers', 'desc': 'PROPOSES restoring base NS (undoes parking); Cloudflare: blocked.',
+    tools.append({'name': 'restore_base_nameservers', 'desc': 'PROPOSES restoring base NS (undoes parking; blocked when ns_locked=1). HIGH-RISK.',
                   'params': {'domain': 'string'}, 'is_write': True})
-    tools.append({'name': 'toggle_ns_lock', 'desc': 'PROPOSES toggling ns_locked/records_unlocked (Cloudflare: refused).',
+    tools.append({'name': 'toggle_ns_lock', 'desc': 'PROPOSES toggling ns_locked/records_unlocked (unlocking NS on Cloudflare requires HIGH-RISK card confirmation).',
                   'params': {'domain': 'string', 'ns_locked': 'int (optional, 0 or 1)', 'records_unlocked': 'int (optional, 0 or 1)'}, 'is_write': True})
     tools.append({'name': 'import_domains_batch', 'desc': 'PROPOSES importing 1-100 domains in one batch (normalization, auto-calibrated 4 financial prices, registrar/NS detection, optional onboarding: registrar sync, TXT verifications, catch-all, sales page, marketplace listings).',
                   'params': {'domains': 'string (csv) or list (1-100 domain names)', 'onboarding': 'int (optional, 1 = full onboarding pipeline default, 0 = plain insert)', 'ns_strategy': 'string (optional, keep|afternic_ns|sedo_ns|manual, default keep)'}, 'is_write': True})
@@ -6054,7 +6078,7 @@ def _all_tools_metadata():
                   'params': {'domains': 'string (csv) or list', 'action': 'string (delete|set_decision|set_category|set_folder|adjust_prices|set_status)', 'value': 'string (optional for delete)'}, 'is_write': True})
     tools.append({'name': 'omni_bulk_list', 'desc': 'PROPOSES launching an async multi-marketplace listing job for multiple domains.',
                   'params': {'domains': 'string (csv) or list', 'marketplaces': 'string (csv, optional)', 'enable_catchall': 'int (optional, 0 or 1)'}, 'is_write': True})
-    tools.append({'name': 'manage_domain_nameservers', 'desc': 'PROPOSES changing NS (custom or marketplace_preset=afternic|atom|sedo|spaceship, disables Catch-All) or storing base NS (Cloudflare/ns_locked blocked). HIGH-RISK.',
+    tools.append({'name': 'manage_domain_nameservers', 'desc': 'PROPOSES changing NS (custom or marketplace_preset=afternic|atom|sedo|spaceship, disables Catch-All) or storing base NS (blocked when ns_locked=1). HIGH-RISK.',
                   'params': {'domain': 'string', 'action': 'string (set_nameservers|set_base_ns)', 'nameservers': 'string (csv) or list (optional if marketplace_preset set)', 'marketplace_preset': 'string (optional, afternic|atom|sedo|spaceship)'}, 'is_write': True})
     tools.append({'name': 'manage_cloudflare_records', 'desc': 'Manages Cloudflare DNS zone records. list is read-only; add|update|delete are HIGH-RISK strict confirmation and respect records_unlocked.',
                   'params': {'domain': 'string', 'action': 'string (list|add|update|delete)', 'record_type': 'string (optional)', 'name': 'string (optional)', 'content': 'string (optional)', 'record_id': 'string (optional)', 'proxied': 'int (optional)', 'ttl': 'int (optional)', 'priority': 'int (optional)'}, 'is_write': True})
@@ -6123,6 +6147,13 @@ def _is_high_risk_action(action_name, payload=None):
     elif action_name == 'update_domain_db':
         if str(p.get('status') or '').strip().lower() == 'vendu':
             return True
+        if p.get('ns_locked') in (0, False, '0', 'false'):
+            if p.get('is_cloudflare') or _row_is_cloudflare(_domain_row_dict(_norm_domain(p.get('domain')))):
+                return True
+    elif action_name == 'toggle_ns_lock':
+        if p.get('ns_locked') in (0, False, '0', 'false'):
+            if p.get('is_cloudflare') or _row_is_cloudflare(_domain_row_dict(_norm_domain(p.get('domain')))):
+                return True
     elif action_name == 'switch_https_lander':
         if str(p.get('strategy') or '').strip().lower() == 'ns_takeover' or p.get('allow_ns_change') in (True, 1, '1', 'true'):
             return True

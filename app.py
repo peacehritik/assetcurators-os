@@ -64,15 +64,17 @@ from registrars import (
     is_forwarding_lock_error, is_ud_concurrent_error,
     is_ud_post_teardown_lock_error, is_ud_set_default_hint,
     is_unstoppable_default_nameservers,
+    UnstoppableOutsideAccountError,
 )
 from afternic import AfternicClient, normalize_afternic_sale, _to_usd
 from sellerhub import SellerhubClient, normalize_sellerhub_sale
-from atom import AtomClient, normalize_atom_listing, normalize_atom_sale
+from atom import AtomClient, extract_atom_payload_error, normalize_atom_listing, normalize_atom_sale
 from cloudflare import CloudflareClient
 from purelymail import PurelymailClient
 from sedo import SedoClient
 from typesafe import TypeSafeClient, TypeSafeError
 from dnrater import DNRaterClient
+from caprover import CapRoverClient
 from wino import (
     WinOError, wino_generate, wino_whois, status as wino_status, quotas as wino_quotas,
     list_ai_providers_status, resolve_active_ai_provider, AI_PROVIDERS,
@@ -89,6 +91,7 @@ SEDO = SedoClient()
 UD_MARKET = UnstoppableAdapter()
 TYPESAFE = TypeSafeClient()
 DNRATER = DNRaterClient()
+CAPROVER = CapRoverClient()
 
 # Optional standard SMTP/IMAP mail client (Zoho, Gmail, OVH...)
 from custom_mail import CustomMailClient
@@ -319,16 +322,26 @@ def _refresh_env_secret_values():
 
 def _mask_log_secrets(text):
     """Strict masking: sensitive parameters in URLs/traces + env values."""
-    if not text:
+    if text is None:
         return text
-    t = text
+    t = text if isinstance(text, str) else str(text)
+    if not t:
+        return t
     t = re.sub(r'(?i)\bsignkey=[^&\s"\']+', 'signkey=***', t)
     t = re.sub(r'(?i)\bapi_token=[^&\s"\']+', 'api_token=***', t)
     t = re.sub(r'(?i)\bapikey=[^&\s"\']+', 'apikey=***', t)
+    t = re.sub(r'(?i)\bapi_key=[^&\s"\']+', 'api_key=***', t)
     t = re.sub(r'(?i)\bpassword=[^&\s"\']+', 'password=***', t)
     t = re.sub(r'(?i)\bsecret=[^&\s"\']+', 'secret=***', t)
+    if re.search(r'(?i)\bapi_token=', t):
+        t = re.sub(r'(?i)(?<![A-Za-z0-9_])user_id=[^&\s"\']+', 'user_id=***', t)
+    _atom_uid = os.environ.get('ATOM_USER_ID', '').strip()
+    if _atom_uid:
+        t = re.sub(r'(?i)(?<![A-Za-z0-9_])user_id=' + re.escape(_atom_uid) + r'(?=&|\s|"|\'|$)', 'user_id=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])token=[^&\s"\']+', 'token=***', t)
     t = re.sub(r'(?i)(?<![A-Za-z0-9_])key=[^&\s"\']+', 'key=***', t)
     t = re.sub(r'(?i)Authorization:\s*[^\r\n]+', 'Authorization: ***', t)
+    t = re.sub(r'(?i)x-captain-auth:\s*[^\r\n]+', 'x-captain-auth: ***', t)
     t = re.sub(r'(?i)Bearer\s+[A-Za-z0-9._\-]+', 'Bearer ***', t)
     t = re.sub(r'(?i)\bsso-key\s+[A-Za-z0-9._:\-]+', 'sso-key ***', t)
     # Slack/Discord webhook tokens live in the PATH of the URL
@@ -652,22 +665,24 @@ def send_error_alert(subject, details):
     Send a TELEGRAM alert for an API/operational error. NEVER raises.
     Cooldown: one alert per subject per 15 minutes.
     """
+    safe_subject = _mask_log_secrets(str(subject or ''))
+    safe_details = _mask_log_secrets(str(details or ''))
     try:
-        body = (f"🚨 <b>API ERROR - CRM</b>\n\n"
-                f"<b>{_esc(subject)}</b>\n\n"
-                f"<code>{_esc(str(details)[:1200])}</code>\n\n"
+        body = (f"API ERROR - CRM\n\n"
+                f"<b>{_esc(safe_subject)}</b>\n\n"
+                f"<code>{_esc(safe_details[:1200])}</code>\n\n"
                 f"<i>{datetime.now().strftime('%d/%m/%Y %H:%M')}</i>")
-        ok = send_telegram(body, cooldown_key=f"err:{subject}")
+        ok = send_telegram(body, cooldown_key=f"err:{safe_subject}")
         if not ok:
-            print(f"[ALERT] Telegram unavailable - error not notified: {subject}")
+            print(f"[ALERT] Telegram unavailable - error not notified: {safe_subject}")
         # Multi-channel broadcast (Slack / Discord / Email) when enabled
         try:
-            _alert_broadcast(f"API ERROR - CRM: {subject[:90]}", str(details)[:1500])
+            _alert_broadcast(f"API ERROR - CRM: {safe_subject[:90]}", safe_details[:1500])
         except Exception:
             pass
         return ok
     except Exception as e:
-        print(f"[ALERT] Failed to send alert: {e}")
+        print(f"[ALERT] Failed to send alert: {_mask_log_secrets(str(e))}")
         return False
 
 def notify_dns_event(action_title, domain_name, steps, deep_link=None):
@@ -697,13 +712,14 @@ def notify_dns_event(action_title, domain_name, steps, deep_link=None):
 def audit_dns(conn, domain_id, action_type, provider, details, status):
     """Log a DNS action to the audit trail. NEVER raises."""
     try:
+        details_json = _mask_log_secrets(json.dumps(details, default=str))
         conn.execute("""
             INSERT INTO dns_audit_logs (domain_id, action_type, provider, details, status, timestamp)
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (domain_id, action_type, provider, json.dumps(details), status, datetime.now().isoformat()))
+        """, (domain_id, action_type, provider, details_json, status, datetime.now().isoformat()))
         conn.commit()
     except Exception as e:
-        print(f"[AUDIT] Failed to log {action_type}: {e}")
+        print(f"[AUDIT] Failed to log {action_type}: {_mask_log_secrets(str(e))}")
 
 # ============ EXPIRATION WATCHER (Telegram) ============
 
@@ -972,100 +988,159 @@ def cleanup_expired_domains(conn=None):
     return {'renewed': renewed, 'purged': purged, 'unverified': unverified}
 
 
-def check_afternic_sales_daily():
-    """Daily read-only check of Afternic sales (08:05 UTC) -> Telegram."""
+def _sales_poll_interval_minutes() -> int:
+    """Returns configured sales polling interval in minutes (default 5, floor 2)."""
+    raw = str(os.environ.get('SALES_POLL_INTERVAL_MINUTES', '5') or '').strip()
+    if not raw:
+        return 5
     try:
-        st = AFTERNIC.check_api_status()
-        if st['status'] != 'ok':
-            print(f"[CRON] Afternic sales check skipped: {st['status']}")
+        val = int(float(raw))
+    except (TypeError, ValueError):
+        return 5
+    return max(2, val)
+
+
+def check_afternic_sales_daily():
+    """High-frequency read-only check of Afternic sales -> Telegram (default every 5 min)."""
+    try:
+        if not AFTERNIC.is_configured():
+            print("[CRON] Afternic sales check skipped: not_configured")
             return
         sales_raw = AFTERNIC.get_sales(days_back=8)
         conn = get_db()
         try:
-            new = _process_afternic_sales(conn, sales_raw, via='daily cron')
+            new = _process_afternic_sales(conn, sales_raw, via='sales poll')
         finally:
             conn.close()
+        for s in new:
+            px = f"${s['price']:,.0f}" if s['price'] is not None else 'price to confirm'
+            line = f"- <b>{_esc(s['domain_name'])}</b> - {px} ({s['sale_type'] or 'type ?'})"
+            if s['needs_auth']:
+                line += "\n    EPP code required - Afternic > Sales"
+            ck = f"afternic:sale:{s.get('transaction_id') or s.get('domain_name')}"
+            send_telegram("<b>AFTERNIC SALE DETECTED</b>\n\n" + line,
+                          cooldown_key=ck, cooldown_minutes=24 * 60)
         if new:
-            lines = []
-            for s in new:
-                px = f"${s['price']:,.0f}" if s['price'] is not None else 'price to confirm'
-                line = f"• <b>{_esc(s['domain_name'])}</b> - {px} ({s['sale_type'] or 'type ?'})"
-                if s['needs_auth']:
-                    line += "\n    🔑 <b>EPP code required</b> - Afternic > Sales (or API phase 2)"
-                lines.append(line)
-            send_telegram("💰 <b>AFTERNIC SALE DETECTED</b>\n\n" + "\n".join(lines),
-                          cooldown_key="afternic:sales", cooldown_minutes=23 * 60)
             print(f"[CRON] Afternic sales Telegram sent - {len(new)} sale(s).")
     except Exception as e:
-        print(f"[CRON ERROR] afternic sales: {e}")
+        print(f"[CRON ERROR] afternic sales: {_mask_log_secrets(str(e))}")
 
 
 def check_sellerhub_sales_daily():
-    """Daily read-only check of SellerHub sales (08:10 UTC) -> Telegram."""
+    """High-frequency read-only check of SellerHub sales -> Telegram (default every 5 min)."""
     try:
-        st = SELLERHUB.check_api_status()
-        if st['status'] != 'ok':
-            print(f"[CRON] SellerHub sales check skipped: {st['status']}")
+        if not SELLERHUB.is_configured():
+            print("[CRON] SellerHub sales check skipped: not_configured")
             return
         sales_raw = SELLERHUB.list_sold(days_back=8)
         conn = get_db()
         try:
-            new = _process_sellerhub_sales(conn, sales_raw, via='daily cron')
+            new = _process_sellerhub_sales(conn, sales_raw, via='sales poll')
         finally:
             conn.close()
+        for s in new:
+            px = f"${s['sale_price']:,.0f}" if s['sale_price'] is not None else 'price to confirm'
+            line = f"- <b>{_esc(s['domain_name'])}</b> - {px} (source: {s['source'] or '?'})"
+            if s['payout'] is not None:
+                line += f" | declared net ${s['payout']:,.2f}"
+            ck = f"sellerhub:sale:{s.get('sale_key') or s.get('domain_name')}"
+            send_telegram("<b>SELLERHUB SALE DETECTED</b>\n\n" + line,
+                          cooldown_key=ck, cooldown_minutes=24 * 60)
         if new:
-            lines = []
-            for s in new:
-                px = f"${s['sale_price']:,.0f}" if s['sale_price'] is not None else 'price to confirm'
-                line = f"• <b>{_esc(s['domain_name'])}</b> - {px} (source: {s['source'] or '?'})"
-                if s['payout'] is not None:
-                    line += f" | declared net ${s['payout']:,.2f}"
-                lines.append(line)
-            send_telegram("💰 <b>SELLERHUB SALE DETECTED</b>\n\n" + "\n".join(lines),
-                          cooldown_key="sellerhub:sales", cooldown_minutes=23 * 60)
             print(f"[CRON] SellerHub sales Telegram sent - {len(new)} sale(s).")
     except Exception as e:
-        print(f"[CRON ERROR] sellerhub sales: {e}")
+        print(f"[CRON ERROR] sellerhub sales: {_mask_log_secrets(str(e))}")
 
 
 def check_atom_sales_daily():
-    """Daily read-only check of Atom sales (08:15 UTC) -> Telegram."""
+    """High-frequency read-only check of Atom sales -> Telegram (default every 5 min)."""
     try:
-        st = ATOM.check_api_status()
-        if st['status'] != 'ok':
-            print(f"[CRON] Atom sales check skipped: {st['status']}")
+        if not ATOM.is_configured():
+            print("[CRON] Atom sales check skipped: not_configured")
             return
         sales_raw = ATOM.get_sales()
         conn = get_db()
         try:
-            new = _process_atom_sales(conn, sales_raw, via='daily cron')
+            new = _process_atom_sales(conn, sales_raw, via='sales poll')
         finally:
             conn.close()
+        for s in new:
+            px = f"${s['price']:,.0f}" if s['price'] else 'price to confirm'
+            line = f"- <b>{_esc(s['domain_name'])}</b> - {px} ({s['sale_type'] or 'type ?'}, {s['sold_at'] or 'date ?'})"
+            if s.get('net'):
+                line += f" | declared net ${s['net']:,.2f}"
+            ck = f"atom:sale:{s.get('sale_key') or s.get('domain_name')}"
+            send_telegram("<b>ATOM SALE DETECTED</b>\n\n" + line,
+                          cooldown_key=ck, cooldown_minutes=24 * 60)
         if new:
-            lines = []
-            for s in new:
-                px = f"${s['price']:,.0f}" if s['price'] else 'price to confirm'
-                line = f"• <b>{_esc(s['domain_name'])}</b> - {px} ({s['sale_type'] or 'type ?'}, {s['sold_at'] or 'date ?'})"
-                if s.get('net'):
-                    line += f" | declared net ${s['net']:,.2f}"
-                lines.append(line)
-            send_telegram("💰 <b>ATOM SALE DETECTED</b>\n\n" + "\n".join(lines),
-                          cooldown_key="atom:sales", cooldown_minutes=23 * 60)
             print(f"[CRON] Atom sales Telegram sent - {len(new)} sale(s).")
     except Exception as e:
-        print(f"[CRON ERROR] atom sales: {e}")
+        print(f"[CRON ERROR] atom sales: {_mask_log_secrets(str(e))}")
 
 
 def job_daily_truth_sync():
     """Daily truth sync: live NS vs portfolio.db (auto correction + audit trace)
     + PurelyMail DNS verification (MX/SPF/DKIM/DMARC) for every domain in the account.
     Keeps the "PM:" badges and the CRM NS lines aligned with reality, 24/7."""
+    conn = None
     try:
         conn = get_db()
         cursor = conn.cursor()
+        try:
+            pm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(purelymail_sync)").fetchall()]
+            if pm_cols and "last_error" not in pm_cols:
+                cursor.execute("ALTER TABLE purelymail_sync ADD COLUMN last_error TEXT DEFAULT ''")
+        except Exception:
+            pass
+        test_mode = os.environ.get('CRM_TEST_MODE') == '1'
+        def _truth_ns_matches(ns_set, suffixes):
+            return any(
+                h == s or h.endswith('.' + s)
+                for h in (ns_set or ())
+                for s in suffixes
+            )
+
+        def _truth_mp_active(dom_id, dom_name, dom_mkt_csv, mp_key):
+            tokens = {m.strip().lower() for m in str(dom_mkt_csv or '').split(',') if m.strip()}
+            if mp_key in tokens:
+                return True
+            disp_name = 'Afternic' if mp_key == 'afternic' else 'Sedo'
+            try:
+                ml_row = cursor.execute(
+                    "SELECT 1 FROM marketplace_listings WHERE domain_id = ? AND marketplace = ? "
+                    "AND listing_status IN ('Active', 'Pending') LIMIT 1",
+                    (dom_id, disp_name),
+                ).fetchone()
+                if ml_row:
+                    return True
+            except Exception:
+                pass
+            if mp_key == 'afternic':
+                try:
+                    ar = cursor.execute(
+                        "SELECT list_status FROM afternic_sync WHERE lower(domain_name) = ? LIMIT 1",
+                        (dom_name,),
+                    ).fetchone()
+                    if ar and str(ar['list_status'] or '').strip().upper() in ('ACTIVE', 'PENDING_VERIFICATION', 'ON_HOLD'):
+                        return True
+                except Exception:
+                    pass
+            elif mp_key == 'sedo':
+                try:
+                    sr = cursor.execute(
+                        "SELECT forsale FROM sedo_sync WHERE lower(domain_name) = ? LIMIT 1",
+                        (dom_name,),
+                    ).fetchone()
+                    if sr and str(sr['forsale'] or '').strip().lower() in ('1', 'y', 'yes', 'true', 'active'):
+                        return True
+                except Exception:
+                    pass
+            return False
+
         rows = cursor.execute("SELECT * FROM domains WHERE status != 'Vendu'").fetchall()
         ns_fixed = 0
         ns_errors = 0
+        commission_drifts = []
         for r in rows:
             d = row_to_dict(r)
             live_list = None
@@ -1077,8 +1152,9 @@ def job_daily_truth_sync():
                         cand = [str(n).strip().lower() for n in (info.get('nameservers') or []) if str(n).strip()]
                         if 1 <= len(cand) <= 8 and all('.' in c and ' ' not in c for c in cand):
                             live_list = cand
-            except Exception:
+            except Exception as e:
                 ns_errors += 1
+                print(f"[CRON TRUTH] NS error on {d.get('domain_name') or '?'} ({d.get('registrar') or '?'}): {str(e)[:200]}")
             if live_list:
                 db_set = _norm_ns_set(d.get('current_nameservers'))
                 live_set = _norm_ns_set(live_list)
@@ -1090,7 +1166,37 @@ def job_daily_truth_sync():
                               {'from': d.get('current_nameservers'), 'to': ','.join(live_list)}, 'success')
                     ns_fixed += 1
                     print(f"[CRON TRUTH] NS drift corrected: {d['domain_name']} -> {','.join(live_list)}")
-            time.sleep(0.4)
+                    dom_low = str(d.get('domain_name') or '').strip().lower()
+                    if (_truth_ns_matches(db_set, ('afternic.com', 'dan.com'))
+                            and not _truth_ns_matches(live_set, ('afternic.com', 'dan.com'))
+                            and _truth_mp_active(d['id'], dom_low, d.get('marketplaces'), 'afternic')):
+                        drift_line = (
+                            f"- {dom_low}: left Afternic NS -> +10 pts commission drift "
+                            "(15%->25% Basic / 20%->30% Boost)"
+                        )
+                        commission_drifts.append(drift_line)
+                        audit_dns(
+                            conn, d['id'], 'commission_drift_detected', 'registrar',
+                            {'marketplace': 'afternic', 'delta_pts': 10,
+                             'from': d.get('current_nameservers'), 'to': ','.join(live_list)},
+                            'warning',
+                        )
+                    if (_truth_ns_matches(db_set, ('sedoparking.com',))
+                            and not _truth_ns_matches(live_set, ('sedoparking.com',))
+                            and _truth_mp_active(d['id'], dom_low, d.get('marketplaces'), 'sedo')):
+                        drift_line = (
+                            f"- {dom_low}: left Sedo NS -> +5 pts commission drift "
+                            "(10%->15% Buy Now)"
+                        )
+                        commission_drifts.append(drift_line)
+                        audit_dns(
+                            conn, d['id'], 'commission_drift_detected', 'registrar',
+                            {'marketplace': 'sedo', 'delta_pts': 5,
+                             'from': d.get('current_nameservers'), 'to': ','.join(live_list)},
+                            'warning',
+                        )
+            if not test_mode:
+                time.sleep(0.4)
         conn.commit()
 
         pm_updated = 0
@@ -1104,10 +1210,17 @@ def job_daily_truth_sync():
                     dom_l = (d.get('domain_name') or '').lower()
                     if not dom_l:
                         continue
-                    has_pm_row = cursor.execute(
-                        "SELECT 1 FROM purelymail_sync WHERE domain_name = ?", (dom_l,)).fetchone()
+                    pm_row = cursor.execute(
+                        "SELECT catchall_enabled, last_error FROM purelymail_sync WHERE domain_name = ?",
+                        (dom_l,),
+                    ).fetchone()
                     ca_st = (d.get('catchall_status') or '').strip()
-                    if has_pm_row or ca_st not in ('', 'Disabled'):
+                    if ca_st not in ('', 'Disabled'):
+                        pm_relevant.append(dom_l)
+                    elif pm_row is not None and (
+                        int(pm_row['catchall_enabled'] or 0) == 1
+                        or not str(pm_row['last_error'] or '').strip()
+                    ):
                         pm_relevant.append(dom_l)
                 now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
                 # First the per-domain recheckDns pass (6s spacing), THEN a SINGLE
@@ -1116,50 +1229,106 @@ def job_daily_truth_sync():
                 # (which re-downloaded the full PurelyMail domain list on every call).
 
                 pm_failed = set()
+                pm_unknown = set()
                 for dom_l in pm_relevant:
                     try:
                         PURELYMAIL.recheck_domain_dns(dom_l)
-                        time.sleep(6)
+                        if not test_mode:
+                            time.sleep(6)
                     except Exception as e:
-                        print(f"[CRON TRUTH ERROR] recheck {dom_l}: {e}")
-                        pm_failed.add(dom_l)
+                        err_s = str(e)
+                        err_low = err_s.lower()
+                        if 'unknown domain' in err_low or 'domain not found' in err_low:
+                            print(
+                                f"[INFO] [TRUTH] PurelyMail: {dom_l} is not in PurelyMail "
+                                "(synced catchall_enabled=0, last_error='Not in PurelyMail')"
+                            )
+                            cursor.execute("""
+                                INSERT INTO purelymail_sync (
+                                    domain_name, passes_mx, passes_spf, passes_dkim,
+                                    passes_dmarc, catchall_enabled, last_error, last_synced_at
+                                )
+                                VALUES (?, 0, 0, 0, 0, 0, 'Not in PurelyMail', ?)
+                                ON CONFLICT(domain_name) DO UPDATE SET
+                                    passes_mx = 0,
+                                    passes_spf = 0,
+                                    passes_dkim = 0,
+                                    passes_dmarc = 0,
+                                    catchall_enabled = 0,
+                                    last_error = 'Not in PurelyMail',
+                                    last_synced_at = excluded.last_synced_at
+                            """, (dom_l, now_str))
+                            cursor.execute(
+                                "UPDATE domains SET catchall_status = 'Disabled' "
+                                "WHERE lower(domain_name) = ? AND COALESCE(catchall_status, '') NOT IN ('', 'Disabled')",
+                                (dom_l,),
+                            )
+                            pm_unknown.add(dom_l)
+                            pm_updated += 1
+                        else:
+                            print(f"[CRON TRUTH ERROR] recheck {dom_l}: {e}")
+                            pm_failed.add(dom_l)
                 if pm_relevant:
-                    pm_snapshot = {}
-                    for d in PURELYMAIL.list_domains():
-                        if isinstance(d, dict) and d.get('name'):
-                            pm_snapshot[d['name']] = d
-                    for dom_l in pm_relevant:
-                        if dom_l in pm_failed:
-                            continue
-                        found = pm_snapshot.get(dom_l)
-                        cursor.execute("""
-                            INSERT INTO purelymail_sync (domain_name, passes_mx, passes_spf, passes_dkim, passes_dmarc, catchall_enabled, last_synced_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(domain_name) DO UPDATE SET
-                                passes_mx = excluded.passes_mx,
-                                passes_spf = excluded.passes_spf,
-                                passes_dkim = excluded.passes_dkim,
-                                passes_dmarc = excluded.passes_dmarc,
-                                catchall_enabled = excluded.catchall_enabled,
-                                last_synced_at = excluded.last_synced_at
-                        """, (dom_l, int(bool(found and found.get('passes_mx'))),
-                              int(bool(found and found.get('passes_spf'))),
-                              int(bool(found and found.get('passes_dkim'))),
-                              int(bool(found and found.get('passes_dmarc'))),
-                              int(found is not None), now_str))
-                        pm_updated += 1
+                    if any(dom_l not in pm_failed and dom_l not in pm_unknown for dom_l in pm_relevant):
+                        pm_snapshot = {}
+                        for d in PURELYMAIL.list_domains():
+                            if isinstance(d, dict) and d.get('name'):
+                                pm_snapshot[d['name']] = d
+                        for dom_l in pm_relevant:
+                            if dom_l in pm_failed or dom_l in pm_unknown:
+                                continue
+                            found = pm_snapshot.get(dom_l)
+                            last_err_val = '' if found is not None else 'Not in PurelyMail'
+                            cursor.execute("""
+                                INSERT INTO purelymail_sync (
+                                    domain_name, passes_mx, passes_spf, passes_dkim,
+                                    passes_dmarc, catchall_enabled, last_error, last_synced_at
+                                )
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT(domain_name) DO UPDATE SET
+                                    passes_mx = excluded.passes_mx,
+                                    passes_spf = excluded.passes_spf,
+                                    passes_dkim = excluded.passes_dkim,
+                                    passes_dmarc = excluded.passes_dmarc,
+                                    catchall_enabled = excluded.catchall_enabled,
+                                    last_error = excluded.last_error,
+                                    last_synced_at = excluded.last_synced_at
+                            """, (dom_l, int(bool(found and found.get('passes_mx'))),
+                                  int(bool(found and found.get('passes_spf'))),
+                                  int(bool(found and found.get('passes_dkim'))),
+                                  int(bool(found and found.get('passes_dmarc'))),
+                                  int(found is not None), last_err_val, now_str))
+                            if found is None:
+                                cursor.execute(
+                                    "UPDATE domains SET catchall_status = 'Disabled' "
+                                    "WHERE lower(domain_name) = ? AND COALESCE(catchall_status, '') NOT IN ('', 'Disabled')",
+                                    (dom_l,),
+                                )
+                            pm_updated += 1
                     conn.commit()
             except Exception as e:
                 print(f"[CRON TRUTH ERROR] purelymail: {e}")
-        conn.close()
         print(f"[CRON TRUTH] Truth sync done: {len(rows)} domains, NS corrected={ns_fixed}, "
               f"NS errors={ns_errors}, PM updated={pm_updated}")
         if ns_fixed:
             send_telegram(f"[TRUTH] {ns_fixed} domain(s): real NS differ from portfolio.db - "
                           f"auto correction applied (trace dns_audit_logs).",
                           cooldown_key='truth:ns', cooldown_minutes=23 * 60)
+        if commission_drifts:
+            send_telegram(
+                "COMMISSION DRIFT DETECTED (+10 pts Afternic / +5 pts Sedo)\n\n"
+                + "\n".join(commission_drifts),
+                cooldown_key='truth:commission_drift',
+                cooldown_minutes=23 * 60,
+            )
     except Exception as e:
         print(f"[CRON TRUTH ERROR] {e}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 # ============ WATCHLIST / LISTING MONITOR (Phase 4A: availability tracking) ============
@@ -1623,19 +1792,38 @@ def _wait_active_jobs_zero(deadline_s):
         time.sleep(0.2)
 
 
+def _register_sales_poll_jobs(sched):
+    """Registers high-frequency interval sales polling jobs with existing job IDs."""
+    interval_min = _sales_poll_interval_minutes()
+    sched.add_job(
+        func=_cron_guard(check_afternic_sales_daily),
+        id='check_afternic_sales_daily',
+        trigger="interval", minutes=interval_min, timezone=pytz.UTC,
+        max_instances=1, coalesce=True, replace_existing=True,
+    )
+    sched.add_job(
+        func=_cron_guard(check_sellerhub_sales_daily),
+        id='check_sellerhub_sales_daily',
+        trigger="interval", minutes=interval_min, timezone=pytz.UTC,
+        max_instances=1, coalesce=True, replace_existing=True,
+    )
+    sched.add_job(
+        func=_cron_guard(check_atom_sales_daily),
+        id='check_atom_sales_daily',
+        trigger="interval", minutes=interval_min, timezone=pytz.UTC,
+        max_instances=1, coalesce=True, replace_existing=True,
+    )
+    return interval_min
+
+
 # Start Scheduler (Only run in main process)
 if (not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true") and not CRM_NO_BOOT:
     # Explicitly set UTC timezone to suppress Windows tzlocal warnings
     scheduler = BackgroundScheduler(timezone=pytz.UTC)
-    # Unique daily cron jobs (duplicate interval(12h) jobs were removed):
-    # max_instances=1 + coalesce=True = never two executions in parallel, a single
-    # catch-up run if one execution lasted longer than the interval.
     # HARDENING: every cron is wrapped with _cron_guard so the restore
     # quiesce can drain in-flight executions deterministically.
     scheduler.add_job(func=_cron_guard(check_domain_expirations), trigger="cron", hour=7, minute=0, timezone=pytz.UTC, max_instances=1, coalesce=True)
-    scheduler.add_job(func=_cron_guard(check_afternic_sales_daily), trigger="cron", hour=8, minute=5, timezone=pytz.UTC, max_instances=1, coalesce=True)
-    scheduler.add_job(func=_cron_guard(check_sellerhub_sales_daily), trigger="cron", hour=8, minute=10, timezone=pytz.UTC, max_instances=1, coalesce=True)
-    scheduler.add_job(func=_cron_guard(check_atom_sales_daily), trigger="cron", hour=8, minute=15, timezone=pytz.UTC, max_instances=1, coalesce=True)
+    _register_sales_poll_jobs(scheduler)
     scheduler.add_job(func=_cron_guard(job_daily_truth_sync), trigger="cron", hour=9, minute=30, timezone=pytz.UTC, max_instances=1, coalesce=True)
     # Phase 4A: watchlist / listing monitor (RDAP probe every 6h)
     scheduler.add_job(func=_cron_guard(check_watchlist_availability), trigger="interval", hours=6,
@@ -1667,7 +1855,7 @@ if (not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true") and not CRM_
 # LIVE VERIFIED 2026-11-10: only the NS below are real authoritative nameservers
 # serving a parking/sales page on any delegated domain (wildcard answer + open port 53).
 #   - afternic: OFFICIAL (Afternic/GoDaddy docs: "update your Nameservers to
-#     NS1.AFTERNIC.COM and NS2.AFTERNIC.COM"), 15% commission instead of 25%.
+#     NS1.AFTERNIC.COM and NS2.AFTERNIC.COM"), 15% Basic / 20% Boost commission instead of 25% Basic / 30% Boost.
 #   - sedo: official sedoparking.com parking.
 # Removed (verified DEAD/useless): dns1/dns2.afternic.com (do not resolve),
 # ns1/ns2.atom.com (port 53 closed), ns1/ns2.dynadot.com (subdomain of the site,
@@ -1676,7 +1864,7 @@ if (not app.debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true") and not CRM_
 
 DNS_PRESETS = {
     "afternic": {
-        "name": "Afternic (GoDaddy) - NS Lander (15% commission, Catch-All OFF)",
+        "name": "Afternic (GoDaddy) - NS Lander (15% Basic / 20% Boost, Catch-All OFF)",
         "nameservers": ["ns1.afternic.com", "ns2.afternic.com"],
         "color": "#d97706",
         "marketplace": "afternic"
@@ -1706,7 +1894,7 @@ MARKETPLACE_PRESETS = {
     "afternic": ["dns1.afternic.com", "dns2.afternic.com", "ns1.afternic.com", "ns2.afternic.com", "ns1.dan.com", "ns2.dan.com"],
     "sedo": ["ns1.sedoparking.com", "ns2.sedoparking.com", "ns1.sedo.com", "ns2.sedo.com"],
     "atom": ["ns1.atom.com", "ns2.atom.com", "ns1.squadhelp.com", "ns2.squadhelp.com"],
-    "dynadot": ["ns1.dynadot.com", "ns2.dynadot.com", "ns1.dyna-ns.net", "ns2.dyna-ns.net"],
+    "dynadot": ["ns1.dynadot.com", "ns2.dynadot.com"],
 }
 
 # Marketplaces listable in the UI (display names) - "spaceship" is listing-only (registrar console)
@@ -1744,6 +1932,54 @@ def _parking_marketplace(ns_list):
         if ns_set.issubset(known_set):
             return mp
     return ""
+
+
+_PARKING_NS_SUFFIXES = (
+    'afternic.com',
+    'dan.com',
+    'atom.com',
+    'squadhelp.com',
+    'sedoparking.com',
+    'sedo.com',
+    'abovedomains.com',
+    'bodis.com',
+    'parkingcrew.net',
+)
+
+
+def _canonical_registrar_key(label: str) -> str:
+    low = str(label or '').strip().lower()
+    for key in ('spaceship', 'unstoppable', 'namecheap', 'dynadot', 'porkbun', 'godaddy'):
+        if key in low:
+            return key
+    return ''
+
+
+def _is_parking_or_foreign_ns(ns_list, registrar_name='') -> tuple:
+    """Detect marketplace/parking NS or a foreign registrar's NS (mismatch).
+
+    Returns (needs_heal: bool, kind: str, source_label: str) where kind is
+    'parking' or 'foreign_registrar_ns' or ''. Cloudflare NS are never treated
+    as parking/foreign here (handled strictly by the Cloudflare 403 guard).
+    """
+    if isinstance(ns_list, str):
+        hosts = [n.strip().lower().rstrip('.') for n in ns_list.split(',') if n and n.strip()]
+    else:
+        hosts = [str(n).strip().lower().rstrip('.') for n in (ns_list or []) if n and str(n).strip()]
+    if not hosts or RegistrarManager.is_cloudflare_ns(hosts):
+        return False, '', ''
+    for h in hosts:
+        for suf in _PARKING_NS_SUFFIXES:
+            if h == suf or h.endswith('.' + suf):
+                return True, 'parking', suf
+    ns_prov = RegistrarManager.dns_provider_from_nameservers(','.join(hosts))
+    if ns_prov == 'Atom':
+        return True, 'parking', 'atom.com'
+    reg_canon = _canonical_registrar_key(registrar_name)
+    ns_canon = _canonical_registrar_key(ns_prov)
+    if reg_canon and ns_canon and ns_canon != reg_canon:
+        return True, 'foreign_registrar_ns', ns_prov
+    return False, '', ''
 
 def _ensure_schema(conn=None):
     """Ensures the idempotent existence of the 37 stable user tables of portfolio.db (+ sqlite_sequence) and all of their columns.
@@ -2020,9 +2256,13 @@ def _ensure_schema(conn=None):
                 passes_dmarc INTEGER DEFAULT 0,
                 catchall_enabled INTEGER DEFAULT 0,
                 target_addresses TEXT DEFAULT '',
+                last_error TEXT DEFAULT '',
                 last_synced_at TEXT NOT NULL
             )
         """)
+        pm_cols = [r[1] for r in conn.execute("PRAGMA table_info(purelymail_sync)").fetchall()]
+        if "last_error" not in pm_cols:
+            conn.execute("ALTER TABLE purelymail_sync ADD COLUMN last_error TEXT DEFAULT ''")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS dns_audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2592,7 +2832,8 @@ def _live_ns(domain, adapter):
             live = adapter.list_nameservers(domain["domain_name"]).get("nameservers") or []
         else:
             live = adapter.get_domain_info(domain["domain_name"]).get("nameservers") or []
-        return [ns for ns in live if ns and ns.strip()], api_status
+        cleaned = [str(ns).strip() for ns in live if isinstance(ns, str) and ns.strip()]
+        return (cleaned or db_ns), api_status
     except Exception:
         return db_ns, api_status
 
@@ -2625,6 +2866,18 @@ def _push_ns(domain, adapter, ns_list, api_status, steps, step_label):
                   "detail": api_status.get("message", "API not connected - apply manually")})
     return False, None
 
+def _non_cf_provider_for_ns(ns_list, registrar_name=''):
+    """Returns the authoritative DNS provider label for a nameserver list."""
+    if RegistrarManager.is_cloudflare_ns(ns_list):
+        return 'Cloudflare'
+    provider = ''
+    try:
+        provider = RegistrarManager.dns_provider_from_nameservers(','.join(ns_list or [])) or ''
+    except Exception:
+        provider = ''
+    return provider or (registrar_name or '').strip() or ''
+
+
 def _restore_to_base_ns(conn, domain, adapter, api_status, steps):
     """
     Restore a domain to its registrar base NS (undo parking).
@@ -2640,6 +2893,8 @@ def _restore_to_base_ns(conn, domain, adapter, api_status, steps):
     cur_ns = live_ns or db_ns
 
     base_ns = [ns.strip() for ns in (domain.get("base_nameservers") or "").split(",") if ns.strip()]
+    if base_ns and _is_parking_or_foreign_ns(base_ns, domain.get("registrar") or "")[0]:
+        base_ns = []
     is_ud_reg = ('unstoppable' in registrar or isinstance(adapter, UnstoppableAdapter))
     is_ud_default_target = (not base_ns) or is_unstoppable_default_nameservers(base_ns)
 
@@ -2669,8 +2924,14 @@ def _restore_to_base_ns(conn, domain, adapter, api_status, steps):
             parked = _parking_marketplace(cur_ns) or _detect_ns_lander_provider(cur_ns, domain.get("registrar") or "")
             mkt = [m.strip() for m in (domain.get("marketplaces") or "").split(",") if m.strip() and m.strip() != parked]
             if new_ns:
-                cursor.execute("UPDATE domains SET current_nameservers = ?, marketplaces = ? WHERE id = ?",
-                               (",".join(new_ns), ",".join(mkt), domain["id"]))
+                was_cf_prov = ((domain.get("dns_provider") or "").strip().lower() == "cloudflare")
+                if was_cf_prov and not RegistrarManager.is_cloudflare_ns(new_ns):
+                    new_prov = _non_cf_provider_for_ns(new_ns, domain.get("registrar") or "")
+                    cursor.execute("UPDATE domains SET current_nameservers = ?, marketplaces = ?, dns_provider = ? WHERE id = ?",
+                                   (",".join(new_ns), ",".join(mkt), new_prov, domain["id"]))
+                else:
+                    cursor.execute("UPDATE domains SET current_nameservers = ?, marketplaces = ? WHERE id = ?",
+                                   (",".join(new_ns), ",".join(mkt), domain["id"]))
                 conn.commit()
             audit_dns(conn, domain["id"], "ns_restored_to_base", domain.get("registrar", "unstoppable"),
                       {"via": "api_ud_default", "ns": new_ns, "was_parked_on": parked}, "success")
@@ -2682,13 +2943,69 @@ def _restore_to_base_ns(conn, domain, adapter, api_status, steps):
             return False, [], "ud_default_failed"
 
     if not base_ns:
-        steps.append({"step": "restore_base_ns", "status": "failed",
-                      "detail": "No base NS recorded for this domain - set them manually in the DNS Manager"})
+        if api_status.get("status") == "ok" and hasattr(adapter, "reset_nameservers_to_default"):
+            try:
+                r = adapter.reset_nameservers_to_default(domain_name)
+                if isinstance(r, dict) and r.get("manual_required"):
+                    steps.append({
+                        "step": "restore_base_ns",
+                        "status": "manual",
+                        "detail": r.get("message") or "Manual NS reset to registrar default required",
+                    })
+                    return False, [], "manual_required"
+                if isinstance(r, dict) and r.get("success") is False:
+                    err = str(r.get("error") or r.get("message") or "reset_nameservers_to_default failed")
+                    steps.append({"step": "restore_base_ns", "status": "failed", "detail": err[:200]})
+                    return False, [], "reset_default_failed"
+                new_ns = (r.get("nameservers") if isinstance(r, dict) else None) or []
+                parked = _parking_marketplace(cur_ns) or _detect_ns_lander_provider(cur_ns, domain.get("registrar") or "")
+                mkt = [m.strip() for m in (domain.get("marketplaces") or "").split(",") if m.strip() and m.strip() != parked]
+                if new_ns:
+                    was_cf_prov = ((domain.get("dns_provider") or "").strip().lower() == "cloudflare")
+                    if was_cf_prov and not RegistrarManager.is_cloudflare_ns(new_ns):
+                        new_prov = _non_cf_provider_for_ns(new_ns, domain.get("registrar") or "")
+                        cursor.execute(
+                            "UPDATE domains SET current_nameservers = ?, marketplaces = ?, dns_provider = ? WHERE id = ?",
+                            (",".join(new_ns), ",".join(mkt), new_prov, domain["id"]),
+                        )
+                    else:
+                        cursor.execute(
+                            "UPDATE domains SET current_nameservers = ?, marketplaces = ? WHERE id = ?",
+                            (",".join(new_ns), ",".join(mkt), domain["id"]),
+                        )
+                    conn.commit()
+                audit_dns(
+                    conn,
+                    domain["id"],
+                    "ns_restored_to_base",
+                    domain.get("registrar", ""),
+                    {"via": "api_reset_default", "ns": new_ns, "was_parked_on": parked},
+                    "success",
+                )
+                steps.append({
+                    "step": "restore_base_ns",
+                    "status": "ok",
+                    "detail": f"{adapter.name} default NS restored ({', '.join(new_ns) or 'default'})",
+                })
+                return True, new_ns, "reset_default"
+            except Exception as e:
+                err = str(e)
+                steps.append({"step": "restore_base_ns", "status": "failed", "detail": err[:200]})
+                send_error_alert(f"NS restore failed - {domain_name}", f"Error: {err}")
+                return False, [], "reset_default_failed"
+        steps.append({"step": "restore_base_ns", "status": "manual",
+                      "detail": f"No base NS recorded and {domain.get('registrar') or 'registrar'} API unavailable - reset nameservers manually"})
         return False, [], "no_base"
 
     pushed, err = _push_ns(domain, adapter, base_ns, api_status, steps, "restore_base_ns")
     new_ns = base_ns if (pushed or api_status.get("status") != "ok") else cur_ns
-    cursor.execute("UPDATE domains SET current_nameservers = ? WHERE id = ?", (",".join(new_ns), domain["id"]))
+    was_cf_prov = ((domain.get("dns_provider") or "").strip().lower() == "cloudflare")
+    if pushed and was_cf_prov and new_ns and not RegistrarManager.is_cloudflare_ns(new_ns):
+        new_prov = _non_cf_provider_for_ns(new_ns, domain.get("registrar") or "")
+        cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ? WHERE id = ?",
+                       (",".join(new_ns), new_prov, domain["id"]))
+    else:
+        cursor.execute("UPDATE domains SET current_nameservers = ? WHERE id = ?", (",".join(new_ns), domain["id"]))
     # Drop the parking marketplace from the column
     parked = _parking_marketplace(cur_ns) or _detect_ns_lander_provider(cur_ns, domain.get("registrar") or "")
     mkt = [m.strip() for m in (domain.get("marketplaces") or "").split(",") if m.strip() and m.strip() != parked]
@@ -2733,12 +3050,14 @@ def _cf_persist_autoheal(domain_id, cf_ns=None):
         if not cur_row:
             return
         need_ns = bool(cf_ns and not (cur_row['current_nameservers'] or '').strip())
+        was_cf = ((cur_row['dns_provider'] or '').strip().lower() == 'cloudflare')
         need = []
-        if (cur_row['dns_provider'] or '').lower() != 'cloudflare':
+        if not was_cf:
             need.append("dns_provider = 'Cloudflare'")
         if not cur_row['dns_configured']:
             need.append("dns_configured = 1")
-        if not cur_row['ns_locked']:
+        # Safe default on first Cloudflare detection only; never overwrite user ns_locked=0 -> 1.
+        if not was_cf and not cur_row['ns_locked']:
             need.append("ns_locked = 1")
         if need_ns:
             need.append("current_nameservers = ?")
@@ -2763,7 +3082,7 @@ def _resolve_domain_dns_policy(d):
     safe to run for the whole portfolio list.
     Injects (and returns the same dict with):
       is_cloudflare: bool
-      effective_ns_locked: True when is_cloudflare, else ns_locked == 1
+      effective_ns_locked: ns_locked == 1 (faithful DB state; CF defaults to 1 on first discovery)
       effective_records_unlocked: records_unlocked == 1
       effective_dns_route: 'Cloudflare API' | detected NS provider + ' DNS'
                            | (registrar or 'Registrar') + ' DNS'
@@ -2794,7 +3113,7 @@ def _resolve_domain_dns_policy(d):
         mode = (('locked_ns_records_unlocked' if recs_unlocked else 'locked_ns_txt_only')
                 if ns_locked else 'standard')
     d['is_cloudflare'] = is_cf
-    d['effective_ns_locked'] = True if is_cf else ns_locked
+    d['effective_ns_locked'] = ns_locked
     d['effective_records_unlocked'] = recs_unlocked
     d['effective_dns_route'] = route
     d['dns_policy_mode'] = mode
@@ -2853,6 +3172,32 @@ def _cloudflare_locked(cursor, domain_id):
             _cf_persist_autoheal(domain_id, cf_ns)
             return name, True
     return name, False
+
+
+def _cf_ns_change_blocked(cursor, domain_id):
+    """Evaluates whether nameserver mutations are blocked for domain_id.
+    Returns (domain_name, blocked: bool, reason: 'cf_unverified'|'cf_locked'|'ns_locked'|None).
+    Keeps fail-closed protection when live Cloudflare lookup fails on a non-CF DB row,
+    while respecting operator's explicit ns_locked=0 on known Cloudflare domains."""
+    name, is_on_cf = _cloudflare_locked(cursor, domain_id)
+    if name is None:
+        return None, False, None
+    row = cursor.execute(
+        'SELECT dns_provider, current_nameservers, ns_locked FROM domains WHERE id = ?',
+        (domain_id,),
+    ).fetchone()
+    if not row:
+        return name, bool(is_on_cf), 'cf_unverified' if is_on_cf else None
+    ns_list = [n.strip() for n in (row['current_nameservers'] or '').split(',') if n.strip()]
+    db_ns_locked = int(row['ns_locked'] or 0) == 1
+    db_known_cf = ((row['dns_provider'] or '').strip().lower() == 'cloudflare') or RegistrarManager.is_cloudflare_ns(ns_list)
+    if is_on_cf and not db_known_cf:
+        return name, True, 'cf_unverified'
+    if is_on_cf and db_ns_locked:
+        return name, True, 'cf_locked'
+    if db_ns_locked:
+        return name, True, 'ns_locked'
+    return name, False, None
 
 
 def _resolve_txt_push_route(cursor, domain_id, registrar):
@@ -2917,6 +3262,57 @@ def _ns_locked_error(name):
                     'error': (f'Forbidden: {name} is locked (ns_locked=1) and records_unlocked is not active. '
                               f'Nameserver changes and non-TXT DNS records are blocked until the lock is released.'),
                     'locked': True, 'reason': 'ns_locked'}), 403
+
+
+_ATOM_INACTIVE_STATUSES = (
+    'removed', 'deleted', 'delisted', 'cancelled', 'canceled',
+    'inactive', 'sold', 'transfer complete', 'rejected',
+)
+
+
+def _is_atom_premium_active(cursor, domain_name: str) -> bool:
+    """Returns True when atom_sync has an active/non-deleted Premium listing for domain_name."""
+    clean = str(domain_name or '').strip().lower()
+    if cursor is None or not clean:
+        return False
+    try:
+        row = cursor.execute(
+            "SELECT listing_type, status FROM atom_sync WHERE lower(domain_name) = ?",
+            (clean,),
+        ).fetchone()
+    except Exception:
+        return False
+    if not row:
+        return False
+    ltype = str(row['listing_type'] or '').strip().lower()
+    if 'premium' not in ltype:
+        return False
+    st = str(row['status'] or '').strip().lower()
+    return st not in _ATOM_INACTIVE_STATUSES
+
+
+def _is_atom_nameserver_set(nameservers) -> bool:
+    """Returns True when all provided nameservers belong to Atom (atom.com)."""
+    if isinstance(nameservers, str):
+        raw_list = [n.strip().lower().rstrip('.') for n in nameservers.split(',') if n.strip()]
+    else:
+        raw_list = [str(n or '').strip().lower().rstrip('.') for n in (nameservers or []) if str(n or '').strip()]
+    return bool(raw_list) and all(h == 'atom.com' or h.endswith('.atom.com') for h in raw_list)
+
+
+def _atom_premium_lock_error(name: str):
+    msg = (
+        f'ERR_EXCLUSIVE_NS_LOCK: {name} has an active Atom Premium listing and must remain on '
+        f'ns1.atom.com / ns2.atom.com until a 30-day manual removal notice completes on the Atom dashboard.'
+    )
+    return jsonify({
+        'success': False,
+        'error': msg,
+        'status': 409,
+        'code': 'exclusive_ns_lock',
+        'locked': True,
+        'reason': 'exclusive_ns_lock',
+    }), 409
 
 
 # ============ ANALYTICS DASHBOARD (EXECUTIVE COMMAND & AUDIT ENGINE) ============
@@ -3788,6 +4184,8 @@ def _process_add_domain_spec(conn, spec, onb, dry_run):
                 upds.append(('current_nameservers', ','.join(live['nameservers'])))
             if live['is_cloudflare']:
                 upds.append(('dns_provider', 'Cloudflare'))
+                if spec.get('ns_locked') is None:
+                    upds.append(('ns_locked', 1))
             for col, val in upds:
                 cursor.execute("UPDATE domains SET %s = ? WHERE id = ?" % col, (val, domain_id))
             conn.commit()
@@ -4017,7 +4415,7 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
     exceptions (a 404 = 'already absent' = ok) and NEVER blocks the rest.
     Then cleans the 6 local mirror tables (afternic/sellerhub/atom/sedo/dynadot/purelymail_sync)
     HONESTLY: the mirrors + 'marketplaces' tokens + Active listing rows of the marketplaces
-    whose remote delist FAILED (or is pending a manual Premium 7-day removal)
+    whose remote delist FAILED (or is pending a manual Premium 30-day removal)
     are preserved (the domain is still listed there);
     and, if delete_local_domain=True, purges the domain + its linked tables from portfolio.db
     (the purge itself always completes - the failures stay visible in the report);
@@ -4050,7 +4448,7 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
             fn()
             ext[key] = 'ok'
         except Exception as e:
-            msg = str(e)
+            msg = _mask_log_secrets(str(e))
             # Transport / auth / server HTTP errors are NEVER 'already absent':
             # classifying them as ok would let the local cleanup wipe the tokens
             # of a marketplace that still lists the domain (fail-closed).
@@ -4059,19 +4457,30 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
                 ext[key] = 'error: %s' % msg[:150]
             # NB: 'send the domain data in an array' (E3101) is NOT an 'already absent'
             # but a Sedo parameter format error - NEVER mask it.
+            elif key == 'unstoppable' and (
+                isinstance(e, UnstoppableOutsideAccountError)
+                or 'outside this account' in msg.lower()
+                or 'external unstoppable' in msg.lower()
+            ):
+                ext[key] = (
+                    'manual: External Unstoppable domain (outside this account - '
+                    'manual removal required on the Unstoppable dashboard): %s' % msg[:120]
+                )
             elif any(k in msg.lower() for k in
                      ('404', 'not found', 'not_found', 'does not exist', 'does_not_exist',
                       'introuvable', "n'existe pas", 'ne fait pas partie',
                       'not a member', 'does not belong', 'not listed', 'unknown domain',
                       'e2104', 'e4101')):
                 ext[key] = 'ok (already absent)'
-            elif key == 'atom' and ('premium' in msg.lower() or '7 days' in msg.lower()
-                                    or 'cooldown' in msg.lower()):
-                # Premium domain: the 7-day removal notice is a MANUAL business
-                # step and the domain is STILL listed on Atom until the window
-                # elapses -> classified 'manual' (not a raw error, and the local
-                # mirror/token/listing are preserved - never a silent cleanup).
-                ext[key] = ('manual: Premium domain - 7-day removal notice required before the '
+            elif key == 'atom' and any(tok in msg.lower() for tok in (
+                'premium', '30 days', '30-day', '30 day', '7 days', '7-day', '7 day',
+                'cooldown', 'removal notice'
+            )):
+                # Premium domain: the 30-day manual removal notice (legacy API text may still
+                # mention 7 days notice) is a MANUAL business step and the domain is STILL listed
+                # on Atom until the window elapses -> classified 'manual' (not a raw error, and the
+                # local mirror/token/listing are preserved - never a silent cleanup).
+                ext[key] = ('manual: Premium domain - 30-day manual removal notice required before the '
                             'listing can be deleted (manual step on the Atom dashboard): %s' % msg[:120])
             else:
                 ext[key] = 'error: %s' % msg[:150]
@@ -4088,7 +4497,18 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
     if excl == 'atom':
         ext['atom'] = 'excluded (source of the sale)'
     elif ATOM.is_configured():
-        _step('atom', lambda: ATOM.remove_domain(name))
+        _atom_cur = conn.cursor()
+        try:
+            _is_atom_prem = _is_atom_premium_active(_atom_cur, name)
+        finally:
+            _atom_cur.close()
+        if _is_atom_prem:
+            ext['atom'] = (
+                'manual: Premium domain - 30-day manual removal notice required before the '
+                'listing can be deleted (manual step on the Atom dashboard; API remove-domain skipped)'
+            )
+        else:
+            _step('atom', lambda: ATOM.remove_domain(name))
     if excl == 'sedo':
         ext['sedo'] = 'excluded (source of the sale)'
     elif SEDO.is_configured():
@@ -4116,7 +4536,7 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
     # Only the successfully delisted steps are cleaned. The failed steps are
     # reported (has_errors + failed_marketplaces) and kept in the audit trace.
     failed_mps = [k for k, v in ext.items() if str(v).startswith('error')]
-    # 'manual' marketplaces (Atom Premium 7-day window) are STILL listed
+    # 'manual' marketplaces (Atom Premium 30-day window) are STILL listed
     # remotely: their mirrors / tokens / listings are preserved exactly like
     # the failed ones - the local state must stay honest about the live listing.
     kept_mps = list(dict.fromkeys(failed_mps + [k for k, v in ext.items()
@@ -4242,7 +4662,7 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
         else:
             # Keep the 'marketplaces' tokens of the marketplaces still listed
             # remotely (their remote delist failed, or is pending a manual
-            # Premium 7-day removal) - they need manual cleanup.
+            # Premium 30-day removal) - they need manual cleanup.
             remaining_tokens = sorted({_MP_TOKEN[mp] for mp in kept_mps if mp in _MP_TOKEN})
             conn.execute(
                 "UPDATE domains SET status = 'Vendu', marketplaces = ?, sales_lander = '', "
@@ -4283,7 +4703,7 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
             "INSERT INTO dns_audit_logs (domain_id, action_type, provider, details, status, timestamp) "
             "VALUES (?,?,?,?,?,?)",
             (domain_id or 0, 'cascade_delist_%s' % reason, 'Cascade',
-             _json.dumps({'reason': reason, 'external': ext, 'local': local, 'dns': dns_rep}, ensure_ascii=False),
+             _mask_log_secrets(_json.dumps({'reason': reason, 'external': ext, 'local': local, 'dns': dns_rep}, ensure_ascii=False)),
              status, datetime.now().isoformat()))
         conn.commit()
     except Exception as e:
@@ -4292,7 +4712,8 @@ def _cascade_delist_everywhere(conn, domain_id, domain_name, reason="delist", ex
     return {'reason': reason, 'domain': name, 'external': ext, 'local': local, 'dns': dns_rep,
             'status': status,
             'has_errors': bool(failed_mps or local.get('error')),
-            'failed_marketplaces': failed_mps}
+            'failed_marketplaces': failed_mps,
+            'manual_marketplaces': [k for k, v in ext.items() if str(v).startswith('manual')]}
 
 
 def _enqueue_pending_delist(conn, domain_id, domain_name, reason='sold_manual'):
@@ -4349,7 +4770,7 @@ def _finalize_or_retry_delist(conn, domain_id, domain_name, reason='sold_manual'
             reason=reason, exclude_mp=exclude_mp, delete_local_domain=delete_local_domain
         )
     except Exception as e:
-        err_msg = str(e)[:300]
+        err_msg = _mask_log_secrets(str(e))[:300]
         try:
             conn.execute(
                 "UPDATE pending_delistings SET attempts = attempts + 1, last_error = ?, updated_at = ? "
@@ -4364,7 +4785,7 @@ def _finalize_or_retry_delist(conn, domain_id, domain_name, reason='sold_manual'
     ext = report.get('external') or {}
     failed_legs = [f"{k}: {v}" for k, v in ext.items() if str(v).startswith('error')]
     if failed_legs:
-        err_msg = '; '.join(failed_legs)[:300]
+        err_msg = _mask_log_secrets('; '.join(failed_legs))[:300]
         try:
             conn.execute(
                 "UPDATE pending_delistings SET attempts = attempts + 1, last_error = ?, updated_at = ? "
@@ -5385,8 +5806,8 @@ EXPENSE_TYPES = ('Sale', 'Purchase', 'Commission', 'Register', 'Transfer',
 WHITE_LABEL_SETTINGS = (
     ('brand_name', 'white_label_brand_name', 60),
     ('tagline', 'white_label_tagline', 200),
-    ('logo_url', 'white_label_logo_url', 500),
-    ('favicon_url', 'white_label_favicon_url', 500),
+    ('logo_url', 'white_label_logo_url', 360000),
+    ('favicon_url', 'white_label_favicon_url', 180000),
     ('accent_color', 'white_label_accent_color', 7),
     ('show_price', 'white_label_show_price', 1),
     ('storefront_domain', 'white_label_storefront_domain', 190),
@@ -5394,6 +5815,8 @@ WHITE_LABEL_SETTINGS = (
     ('tracker_id', 'white_label_tracker_id', 100),
     ('footer', 'white_label_footer', 200),
     ('vps_ip', 'white_label_vps_ip', 45),
+    ('x_url', 'white_label_x_url', 300),
+    ('linkedin_url', 'white_label_linkedin_url', 300),
 )
 
 
@@ -5446,6 +5869,28 @@ def _resolve_sovereign_vps_ip(conn=None, db_val=None):
     if valid_env:
         return valid_env, 'env'
     return '', 'unset'
+
+
+def _validate_brand_asset_field(field_name, raw_val):
+    """Validates a White-Label logo_url or favicon_url value.
+    Accepts '', http(s) URL (<= 500 chars), or validated base64 image data URI."""
+    val = str(raw_val or '').strip()
+    if not val:
+        return ''
+    if val.lower().startswith('data:'):
+        from services.redirect_engine import (
+            BRAND_FAVICON_MAX_BYTES,
+            BRAND_LOGO_MAX_BYTES,
+            decode_validated_brand_data_uri,
+        )
+        max_bytes = BRAND_FAVICON_MAX_BYTES if field_name == 'favicon_url' else BRAND_LOGO_MAX_BYTES
+        _, _, normalized = decode_validated_brand_data_uri(val, max_bytes=max_bytes)
+        return normalized
+    if len(val) > 500:
+        raise ValueError('%s: URL max 500 characters' % field_name)
+    if not re.fullmatch(r'https?://[^\s]+', val):
+        raise ValueError('%s must be a full http(s) URL or a valid PNG/JPEG/WEBP/ICO image upload' % field_name)
+    return val
 
 
 def _white_label_read():
@@ -5832,6 +6277,15 @@ def _mirror_atom_domain(cursor, dom_id, name, rd, now_iso):
     return disp
 
 
+def _validate_atom_write_resp(resp):
+    if isinstance(resp, dict):
+        err_at = extract_atom_payload_error(resp)
+        if err_at:
+            raise RuntimeError(f"Atom API error: {err_at}")
+        if not resp or (set(resp.keys()) == {'raw'} and not resp.get('id')):
+            raise RuntimeError("Atom API error: empty or unconfirmed response")
+
+
 def _process_atom_sales(conn, sales_raw, via='sync'):
     """Inserts new Atom sales into domain_sales + sets the domain status to 'Vendu'.
 
@@ -5847,9 +6301,20 @@ def _process_atom_sales(conn, sales_raw, via='sync'):
                               (s['domain_name'],)).fetchone()
         if not drow:
             continue  # domain outside the CRM -> ignored (reported in the sync result)
-        price = s['price'] or 0
-        purchase = drow['purchase_cost'] or 0
-        net = round(price - purchase, 2)
+        price = float(s['price'] or 0)
+        purchase = float(drow['purchase_cost'] or 0)
+        raw_comm = (s.get('raw') or {}).get('commission') if isinstance(s.get('raw'), dict) else None
+        if s.get('net') is not None and price > 0:
+            commission_amt = max(0.0, round(price - float(s['net']), 2))
+        elif raw_comm is not None:
+            try:
+                commission_amt = max(0.0, round(float(raw_comm), 2))
+            except (TypeError, ValueError):
+                commission_amt = 0.0
+        else:
+            commission_amt = 0.0
+        gross_rev = round(price - commission_amt, 2)
+        net = round(gross_rev - purchase, 2)
         roi = round((net / purchase) * 100, 1) if purchase > 0 else 0
         sale_date = s['sold_at'] or date.today().isoformat()
         already = cursor.execute('SELECT id FROM domain_sales WHERE domain_id = ?', (drow['id'],)).fetchone()
@@ -5857,10 +6322,11 @@ def _process_atom_sales(conn, sales_raw, via='sync'):
         if not already:
             cursor.execute(
                 "INSERT INTO domain_sales (domain_id, sale_price, sale_channel, marketplace, outbound_method, "
-                "closing_method, sale_date, purchase_cost, net_profit, roi_percentage, buyer_info, notes) "
-                "VALUES (?, ?, 'Inbound', 'Atom', NULL, 'Atom', ?, ?, ?, ?, '', ?)",
+                "closing_method, sale_date, purchase_cost, net_profit, roi_percentage, buyer_info, notes, "
+                "commission_amount, gross_revenue) "
+                "VALUES (?, ?, 'Inbound', 'Atom', NULL, 'Atom', ?, ?, ?, ?, '', ?, ?, ?)",
                 (drow['id'], price, sale_date, purchase, net, roi,
-                 f"Detected via Atom Seller API ({via})"))
+                 f"Detected via Atom Seller API ({via})", commission_amt, gross_rev))
             if (drow['status'] or '') != 'Vendu':
                 cursor.execute("UPDATE domains SET status = 'Vendu' WHERE id = ?", (drow['id'],))
             inserted = True
@@ -6264,9 +6730,20 @@ def _process_sellerhub_sales(conn, sales_raw, via='sync'):
         drow = cursor.execute('SELECT id, domain_name, purchase_cost, status FROM domains WHERE domain_name = ?', (s['domain_name'],)).fetchone()
         if not drow:
             continue  # domain outside the CRM -> ignored (reported in the sync result)
-        price = s['sale_price'] or 0
-        purchase = drow['purchase_cost'] or 0
-        net = round(price - purchase, 2)
+        price = float(s['sale_price'] or 0)
+        purchase = float(drow['purchase_cost'] or 0)
+        raw_comm = (s.get('raw') or {}).get('commission') if isinstance(s.get('raw'), dict) else None
+        if s.get('payout') is not None and price > 0:
+            commission_amt = max(0.0, round(price - float(s['payout']), 2))
+        elif raw_comm is not None:
+            try:
+                commission_amt = max(0.0, round(float(raw_comm), 2))
+            except (TypeError, ValueError):
+                commission_amt = 0.0
+        else:
+            commission_amt = 0.0
+        gross_rev = round(price - commission_amt, 2)
+        net = round(gross_rev - purchase, 2)
         roi = round((net / purchase) * 100, 1) if purchase > 0 else 0
         sale_date = s['sold_at'] or date.today().isoformat()
         # domain_sales.domain_id is UNIQUE (1 domain = 1 sale): if a sale already exists
@@ -6281,9 +6758,10 @@ def _process_sellerhub_sales(conn, sales_raw, via='sync'):
                 notes += f" - source: {s['source']}"
             cursor.execute(
                 "INSERT INTO domain_sales (domain_id, sale_price, sale_channel, marketplace, outbound_method, "
-                "closing_method, sale_date, purchase_cost, net_profit, roi_percentage, buyer_info, notes) "
-                "VALUES (?, ?, 'Inbound', 'Spaceship', NULL, 'Spaceship SellerHub', ?, ?, ?, ?, '', ?)",
-                (drow['id'], price, sale_date, purchase, net, roi, notes))
+                "closing_method, sale_date, purchase_cost, net_profit, roi_percentage, buyer_info, notes, "
+                "commission_amount, gross_revenue) "
+                "VALUES (?, ?, 'Inbound', 'Spaceship', NULL, 'Spaceship SellerHub', ?, ?, ?, ?, '', ?, ?, ?)",
+                (drow['id'], price, sale_date, purchase, net, roi, notes, commission_amt, gross_rev))
             if (drow['status'] or '') != 'Vendu':
                 cursor.execute("UPDATE domains SET status = 'Vendu' WHERE id = ?", (drow['id'],))
             inserted = True
@@ -6607,8 +7085,10 @@ def _is_tld_rejection_error(err_or_msg):
     return bool(_TLD_UNSUPPORTED_RE.search(msg))
 
 
-def _resolve_atom_listing_type(domain_name, price_bin, atom_threshold):
-    """Chooses 'premium' or 'standard' for Atom, downgrading non-eligible TLDs to 'standard'."""
+def _resolve_atom_listing_type(domain_name, price_bin, atom_threshold, allow_auto_premium=False):
+    """Chooses 'standard' by default (0 Atom AI credits) or 'premium' only on explicit opt-in."""
+    if not allow_auto_premium:
+        return 'standard', None
     tld = _extract_domain_tld(domain_name)
     if float(price_bin) >= float(atom_threshold):
         if tld in ATOM_PREMIUM_ELIGIBLE_TLDS:
@@ -7247,10 +7727,21 @@ def _enable_purelymail_for_domain(conn, domain, target_addresses, auto_restore_b
             })
 
     # 5. Add the domain to Purelymail + create the Catch-All rule
+    pm_conflict = False
+    conflict_default_detail = (
+        f"Domain {domain_name} is still attached to another PurelyMail account (previous owner). "
+        f"Remove it at https://purelymail.com/manage/domains on the old account or contact "
+        f"support@purelymail.com with the live purelymail_ownership_proof TXT record to release it."
+    )
     pm_added = False
     rule_ok = False
     try:
         add_res = PURELYMAIL.add_domain(domain_name)
+        if isinstance(add_res, dict) and (
+            add_res.get("status") == "conflict_other_account" or add_res.get("conflict_other_account")
+        ):
+            pm_conflict = True
+            raise RuntimeError(add_res.get("detail") or conflict_default_detail)
         pm_added = True
         steps.append({
             'step': 'purelymail_domain',
@@ -7264,8 +7755,8 @@ def _enable_purelymail_for_domain(conn, domain, target_addresses, auto_restore_b
     except Exception as e:
         steps.append({
             'step': 'purelymail_domain',
-            'status': 'warning' if dns_all_pushed else 'manual',
-            'detail': f"Purelymail addDomain waiting for DNS propagation: {str(e)[:160]}"
+            'status': 'conflict_other_account' if (pm_conflict or 'already exists' in str(e).lower()) else ('warning' if dns_all_pushed else 'manual'),
+            'detail': (conflict_default_detail if (pm_conflict or 'already exists' in str(e).lower()) else f"Purelymail addDomain waiting for DNS propagation: {str(e)[:160]}")
         })
 
     if pm_added:
@@ -7284,7 +7775,22 @@ def _enable_purelymail_for_domain(conn, domain, target_addresses, auto_restore_b
                 'detail': f"Catch-All rule error: {str(e)[:160]}"
             })
 
-    status_label = 'Active' if (pm_added and rule_ok) else ('Pending DNS' if dns_all_pushed else 'Manual DNS')
+    pm_conflict = pm_conflict or any(
+        st.get('step') == 'purelymail_domain' and st.get('status') == 'conflict_other_account'
+        for st in steps
+    )
+    if pm_conflict:
+        for st in steps:
+            if st.get('step') == 'purelymail_domain' and st.get('status') == 'conflict_other_account':
+                st['error_code'] = 'conflict_other_account'
+    if pm_conflict:
+        status_label = 'conflict_other_account'
+    elif pm_added and rule_ok:
+        status_label = 'Active'
+    elif dns_all_pushed:
+        status_label = 'Pending DNS'
+    else:
+        status_label = 'Manual DNS'
     now_iso = datetime.now().isoformat()
     targets_str = ",".join(target_addresses)
     cursor.execute(
@@ -7304,7 +7810,7 @@ def _enable_purelymail_for_domain(conn, domain, target_addresses, auto_restore_b
     """, (domain_name, 1 if dns_all_pushed else 0, 1 if dns_all_pushed else 0,
           1 if (pm_added and rule_ok) else 0, targets_str, now_iso))
     audit_dns(conn, domain_id, 'purelymail_catchall_enable', domain.get('registrar') or 'Purelymail',
-              {'status': status_label, 'targets': target_addresses, 'dns_pushed': dns_all_pushed}, 'success' if pm_added else 'pending')
+              {'status': status_label, 'targets': target_addresses, 'dns_pushed': dns_all_pushed}, 'conflict_other_account' if pm_conflict else ('success' if pm_added else 'pending'))
     conn.commit()
     return True, steps, status_label, None
 
@@ -8061,30 +8567,134 @@ def _omni_list_single_domain(conn, domain, target_mps=None, buy_now=None, min_of
         elif ATOM.is_configured():
             try:
                 atom_threshold = float(fin_defaults['atomPremiumThresholdUsd'])
-                atom_type, atom_tld_note = _resolve_atom_listing_type(domain_name, price_bin, atom_threshold)
+                allow_auto_prem = str(os.getenv('ATOM_AUTO_PREMIUM_ENABLED', '')).strip().lower() in ('1', 'true', 'yes', 'on')
+                atom_type, atom_tld_note = _resolve_atom_listing_type(
+                    domain_name, price_bin, atom_threshold, allow_auto_premium=allow_auto_prem
+                )
+                atom_already = False
+                atom_manual_reason = None
+                _atom_already_causes = (
+                    "Two possible causes: (1) an existing draft, Pending, or Rejected listing in your Atom dashboard "
+                    "(validate or delete it, then retry), OR (2) the domain is still attached to the previous owner's "
+                    "Atom account (contact Atom Support to release it using the verification TXT already live in DNS)."
+                )
+                res_at = None
                 try:
-                    ATOM.add_domain(domain_name, price_bin, atom_type)
+                    res_at = ATOM.add_domain(domain_name, price_bin, atom_type)
+                    _validate_atom_write_resp(res_at)
                 except RuntimeError as e:
                     _atom_emsg = str(e).lower()
                     if 'already' in _atom_emsg or 'exist' in _atom_emsg:
-                        ATOM.update_selling_price(domain_name, price_bin)
-                    elif atom_type == 'premium' and 'premium' in _atom_emsg and (
-                        'not eligible' in _atom_emsg or 'not supported' in _atom_emsg
-                        or 'tld' in _atom_emsg or 'standard' in _atom_emsg
+                        # Atom reports the domain as already uploaded (old draft or previous owner's account):
+                        # update the price then verify with a read-back. Never create a phantom row.
+                        atom_already = True
+                        try:
+                            res_at = ATOM.update_selling_price(domain_name, price_bin)
+                            _validate_atom_write_resp(res_at)
+                        except RuntimeError as e_upd:
+                            _upd_msg = str(e_upd).lower()
+                            if any(k in _upd_msg for k in ('wrong domain', 'not found', 'does not exist', 'draft', 'pending', 'reject', 'another', 'owner', 'unauthorized', 'permission')):
+                                atom_manual_reason = (
+                                    'Atom already reports this domain as uploaded, and the existing listing '
+                                    'could not be updated. ' + _atom_already_causes
+                                )
+                                res_at = None
+                            else:
+                                raise
+                    elif atom_type == 'premium' and (
+                        ('premium' in _atom_emsg and (
+                            'not eligible' in _atom_emsg or 'not supported' in _atom_emsg
+                            or 'tld' in _atom_emsg or 'standard' in _atom_emsg
+                        ))
+                        or any(k in _atom_emsg for k in ('credit', 'coin', 'insufficient', 'balance'))
                     ):
                         atom_type = 'standard'
-                        atom_tld_note = f'Atom listing switched to standard (TLD .{_extract_domain_tld(domain_name)} rejected for Premium)'
-                        ATOM.add_domain(domain_name, price_bin, 'standard')
+                        if any(k in _atom_emsg for k in ('credit', 'coin', 'insufficient', 'balance')):
+                            atom_tld_note = 'Atom listing switched to standard (insufficient Atom AI credits for Premium)'
+                        else:
+                            atom_tld_note = f'Atom listing switched to standard (TLD .{_extract_domain_tld(domain_name)} rejected for Premium)'
+                        res_at = ATOM.add_domain(domain_name, price_bin, 'standard')
+                        _validate_atom_write_resp(res_at)
                     else:
                         raise
-                rd_at = {'domain_name': domain_name, 'status': 'Active', 'full_price': price_bin,
-                         'selling_price': price_bin, 'listing_type': atom_type}
-                _mirror_atom_domain(cursor, domain_id, domain_name, rd_at, now_iso)
-                listed_on.add('atom')
-                steps.append({'step': 'mp_atom', 'status': 'ok',
-                              'detail': f'Atom API: listed at ${price_bin:,.0f} ({atom_type})'
-                                        + (f' - {atom_tld_note}' if atom_tld_note else '')})
+                if atom_manual_reason is None:
+                    rd_at = {'domain_name': domain_name, 'status': 'Active', 'full_price': price_bin,
+                             'selling_price': price_bin, 'listing_type': atom_type}
+                    if isinstance(res_at, dict):
+                        rd_check = None
+                        try:
+                            rd_check = ATOM.get_domain_details(domain_name)
+                        except RuntimeError as rb_err:
+                            if atom_already:
+                                _rb_txt = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', str(rb_err))).strip()[:160]
+                                atom_manual_reason = (
+                                    'Atom already reports this domain as uploaded, and the existing listing '
+                                    f'is not active on read-back ({_rb_txt}). ' + _atom_already_causes
+                                )
+                            else:
+                                raise RuntimeError(f"Atom listing not confirmed on read-back: {rb_err}") from None
+                        if atom_manual_reason is None and isinstance(rd_check, dict):
+                            rb_err = extract_atom_payload_error(rd_check)
+                            if rb_err:
+                                if atom_already:
+                                    _rb_txt = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', str(rb_err))).strip()[:160]
+                                    atom_manual_reason = (
+                                        'Atom already reports this domain as uploaded, and the existing listing '
+                                        f'is not active on read-back ({_rb_txt}). ' + _atom_already_causes
+                                    )
+                                else:
+                                    raise RuntimeError(f"Atom listing not confirmed on read-back: {rb_err}")
+                            if atom_manual_reason is None and atom_already:
+                                rb_status = str(rd_check.get('status') or '').strip().lower()
+                                if any(k in rb_status for k in ('draft', 'pending', 'reject', 'declin', 'inactive', 'unverified')):
+                                    atom_manual_reason = (
+                                        'Atom already reports this domain as uploaded, and the existing listing '
+                                        f'is in "{rb_status}" state. ' + _atom_already_causes
+                                    )
+                            if atom_manual_reason is None:
+                                confirmed = bool(
+                                    rd_check.get('id')
+                                    or (rd_check.get('domain_name') or '').strip().lower() == domain_name
+                                )
+                                if not confirmed:
+                                    if atom_already:
+                                        atom_manual_reason = (
+                                            'Atom already reports this domain as uploaded, and no active listing '
+                                            'was confirmed on read-back. ' + _atom_already_causes
+                                        )
+                                    else:
+                                        raise RuntimeError(f"Atom did not confirm listing for {domain_name} on read-back")
+                                else:
+                                    rd_at = {
+                                        'id': rd_check.get('id'),
+                                        'domain_name': (rd_check.get('domain_name') or domain_name).strip().lower(),
+                                        'status': rd_check.get('status') or 'Active',
+                                        'full_price': rd_check.get('full_price') if rd_check.get('full_price') is not None else price_bin,
+                                        'selling_price': rd_check.get('selling_price') if rd_check.get('selling_price') is not None else price_bin,
+                                        'primary_category': rd_check.get('primary_category'),
+                                        'listing_type': rd_check.get('listing_type') or atom_type,
+                                        'description': rd_check.get('description'),
+                                    }
+                if atom_manual_reason:
+                    # Honest manual status: never persist a phantom atom_sync row or tag the domain.
+                    try:
+                        cursor.execute("DELETE FROM atom_sync WHERE lower(domain_name) = ?", (domain_name,))
+                    except Exception:
+                        pass
+                    listed_on.discard('atom')
+                    steps.append({'step': 'mp_atom', 'status': 'manual', 'detail': atom_manual_reason})
+                else:
+                    _mirror_atom_domain(cursor, domain_id, domain_name, rd_at, now_iso)
+                    listed_on.add('atom')
+                    steps.append({'step': 'mp_atom', 'status': 'ok',
+                                  'detail': f'Atom API: listed at ${price_bin:,.0f} ({atom_type})'
+                                            + (f' - {atom_tld_note}' if atom_tld_note else '')})
             except Exception as e:
+                try:
+                    cursor.execute("DELETE FROM atom_sync WHERE lower(domain_name) = ?", (domain_name,))
+                except Exception:
+                    pass
+                listed_on.discard('atom')
                 if _is_tld_rejection_error(e):
                     steps.append({'step': 'mp_atom', 'status': 'skipped', 'reason': 'unsupported_tld',
                                   'detail': f'Atom TLD not supported (API: {str(e)[:120]}) - skipped'})
@@ -8140,12 +8750,40 @@ def _omni_list_single_domain(conn, domain, target_mps=None, buy_now=None, min_of
                           'detail': _ad_dy['reason'] + ' - listing skipped (0 API calls)'})
         dy_state = None
         dy_err = None
-        if (not _dy_skip) and (domain.get('registrar') or '').lower() == 'dynadot' and api_ok and hasattr(adapter, 'set_for_sale'):
-            try:
-                adapter.set_for_sale(domain_name, price_bin)
-                dy_state = {'for_sale_type': 'Buy Now', 'price': str(price_bin)}
-            except Exception as e:
-                dy_err = e
+        dy_manual_detail = None
+        dy_unlocked = False
+        is_native_dynadot = (domain.get('registrar') or '').strip().lower() == 'dynadot'
+        _dy_min = _ad_dy['min_offer'] if _ad_dy is not None else price_min
+        if (not _dy_skip) and is_native_dynadot:
+            if api_ok and hasattr(adapter, 'set_for_sale'):
+                try:
+                    fs_res = adapter.set_for_sale(
+                        domain_name,
+                        price_bin,
+                        min_offer_price=float(_dy_min) if _dy_min else None,
+                    )
+                    if isinstance(fs_res, dict) and fs_res.get('manual_required'):
+                        dy_manual_detail = str(
+                            fs_res.get('detail')
+                            or fs_res.get('error')
+                            or 'Unlock domain / Account Security PIN in Dynadot -> Manage Domains -> Unlock Domains, then retry'
+                        )
+                    elif isinstance(fs_res, dict) and fs_res.get('success') is False:
+                        dy_err = RuntimeError(str(fs_res.get('error') or 'Dynadot set_for_sale failed'))
+                    else:
+                        dy_unlocked = bool(isinstance(fs_res, dict) and fs_res.get('unlocked_for_sale'))
+                        dy_state = {
+                            'for_sale_type': 'Buy Now',
+                            'price': str(price_bin),
+                            'min_offer_price': _dy_min or None,
+                        }
+                except Exception as e:
+                    dy_err = e
+            else:
+                dy_err = RuntimeError(
+                    'Native Dynadot domain requires Dynadot registrar API3 (command=set_for_sale); '
+                    'refused fallback to external other_registrar endpoint'
+                )
         elif (not _dy_skip) and HUB_DYNADOT.is_configured():
             try:
                 HUB_DYNADOT.add_other_registrar_domains([domain_name])
@@ -8168,8 +8806,13 @@ def _omni_list_single_domain(conn, domain, target_mps=None, buy_now=None, min_of
             _upsert_local_listing('Dynadot', price_bin, 'Active', f'https://www.dynadot.com/market/listing/{domain_name}')
             listed_on.add('dynadot')
             steps.append({'step': 'mp_dynadot', 'status': 'ok',
-                          'detail': f'Dynadot API: listed at ${price_bin:,.0f}' +
-                                    (f' - {_ad_dy["note"]}' if _ad_dy and _ad_dy.get('note') else '')})
+                          'detail': f'Dynadot API: listed at ${price_bin:,.0f}'
+                                    + (' (domain auto-unlocked)' if dy_unlocked else '')
+                                    + (f' - {_ad_dy["note"]}' if _ad_dy and _ad_dy.get('note') else '')})
+        elif dy_manual_detail is not None:
+            _upsert_local_listing('Dynadot', price_bin, 'Pending')
+            listed_on.discard('dynadot')
+            steps.append({'step': 'mp_dynadot', 'status': 'manual', 'detail': dy_manual_detail})
         elif dy_err is not None:
             if _is_tld_rejection_error(dy_err):
                 steps.append({'step': 'mp_dynadot', 'status': 'skipped', 'reason': 'unsupported_tld',
@@ -8305,9 +8948,16 @@ def _omni_list_single_domain(conn, domain, target_mps=None, buy_now=None, min_of
             "UPDATE domains SET marketplaces = ? WHERE id = ?",
             (",".join(sorted(listed_on)), domain_id)
         )
+    step_errors = {
+        s['step']: _mask_log_secrets(str(s.get('detail') or ''))[:200]
+        for s in steps
+        if s.get('status') in ('failed', 'warning', 'error', 'manual')
+        and str(s.get('step') or '').startswith(('mp_', 'txt_'))
+    }
     audit_dns(conn, domain_id, 'omni_list_1click', 'Cloudflare' if is_on_cf else (domain.get('registrar') or ''),
               {'marketplaces': sorted(listed_on), 'price': price_bin, 'cloudflare_locked': is_on_cf,
-               'txt_expected': txt_expected, 'txt_pushed': txt_ok, 'targeted_ok': targeted_ok},
+               'txt_expected': txt_expected, 'txt_pushed': txt_ok, 'targeted_ok': targeted_ok,
+               'step_errors': step_errors},
               'success' if targeted_ok else 'warning')
     conn.commit()
     if not targeted_ok:
@@ -8535,11 +9185,11 @@ SALES_LANDER_COMMISSION_NOTES = {
     'none': 'No active sales lander.',
     'sovereign': '0% marketplace commission (self-hosted Sovereign VPS lander).',
     'unstoppable': '3% commission (Unstoppable Domains Marketplace).',
-    'spaceship': '5% commission (Spaceship SellerHub).',
-    'atom': '7.5% Standard / 25-30% Premium commission (Atom; Premium requires Atom NS).',
+    'spaceship': '10% standard SellerHub commission (SafePay 3%).',
+    'atom': '7.5% Standard / 25-30% Premium commission (Atom; Premium requires Atom NS and a 30-day manual removal notice).',
     'dynadot': '10% commission (Dynadot Marketplace).',
     'sedo': '10% with Sedo NS / 15% Buy Now commission (Sedo).',
-    'afternic': '15% with Afternic NS / 25% without Afternic NS (Afternic).',
+    'afternic': '15% Basic / 20% Boost with GoDaddy Aftermarket NS vs 25% Basic / 30% Boost without NS ($15 min; 5% Custom Checkout Links; LTO discount -5/-10/-15 pts).',
 }
 NS_TAKEOVER_PRESETS = {
     'afternic': ['ns1.afternic.com', 'ns2.afternic.com'],
@@ -8583,7 +9233,7 @@ def _detect_ns_lander_provider(ns_list, registrar='') -> str:
             return 'atom'
         if h == 'sedoparking.com' or h.endswith('.sedoparking.com') or h == 'sedo.com' or h.endswith('.sedo.com'):
             return 'sedo'
-        if h == 'dyna-ns.net' or h.endswith('.dyna-ns.net'):
+        if (h == 'dyna-ns.net' or h.endswith('.dyna-ns.net')) and 'dynadot' not in reg_low:
             return 'dynadot'
         if (h in ('launch1.spaceship.net', 'launch2.spaceship.net') or h.endswith('.spaceship.net')) and 'spaceship' not in reg_low:
             return 'spaceship'
@@ -8610,10 +9260,11 @@ def _resolve_sales_lander_display(row) -> dict:
 
     is_cf = bool(d.get('is_cloudflare')) or (dns_prov_low == 'cloudflare') or RegistrarManager.is_cloudflare_ns(ns_list)
     if is_cf:
+        cf_unlocked = ('ns_locked' in d and d.get('ns_locked') is not None and int(d.get('ns_locked') or 0) == 0)
         return {
             'lander_delivery_mode': 'cloudflare',
             'lander_ns_provider': '',
-            'lander_active_label': 'Active Website (Cloudflare - NS Locked)',
+            'lander_active_label': 'Active Website (Cloudflare - NS Unlocked)' if cf_unlocked else 'Active Website (Cloudflare - NS Locked)',
             'catchall_impacted_by_ns': False,
         }
 
@@ -8651,17 +9302,53 @@ def _resolve_sales_lander_display(row) -> dict:
     }
 
 
-def _build_catchall_disabled_warning(domain_name: str, mp_key: str, preset_ns: list, prev_catchall: str = '', base_ns: str = '') -> str:
+def _has_active_external_unstoppable_listing(cursor, domain_name: str, registrar: str = '', marketplaces: str = '') -> bool:
+    """Returns True when a non-Unstoppable domain has an active external Unstoppable listing."""
+    if 'unstoppable' in (registrar or '').strip().lower():
+        return False
+    tokens = {m.strip().lower() for m in str(marketplaces or '').split(',') if m.strip()}
+    if 'unstoppable' in tokens:
+        return True
+    if cursor is None or not domain_name:
+        return False
+    try:
+        ud_row = cursor.execute(
+            "SELECT listing_status FROM ud_sync WHERE lower(domain_name) = ?",
+            (str(domain_name).strip().lower(),),
+        ).fetchone()
+    except Exception:
+        return False
+    if not ud_row:
+        return False
+    st_low = str(ud_row['listing_status'] or '').strip().lower()
+    return st_low not in ('cancelled', 'canceled', 'deleted', 'removed', 'sold', 'expired', 'inactive', 'delisted')
+
+
+def _build_catchall_disabled_warning(
+    domain_name: str,
+    mp_key: str,
+    preset_ns: list,
+    prev_catchall: str = '',
+    base_ns: str = '',
+    has_external_unstoppable: bool = False,
+) -> str:
     """Builds a pure-ASCII warning explaining that PurelyMail Catch-All and registrar TXT records are disabled."""
     mp_label = SALES_LANDER_LABELS.get(mp_key, mp_key.title() if mp_key else 'Marketplace')
     ns_txt = ', '.join(preset_ns or [])
     prev_txt = f' (was {prev_catchall})' if prev_catchall and prev_catchall.lower() != 'disabled' else ''
     base_txt = f' ({base_ns})' if base_ns else ''
-    return (
+    msg = (
         f'PurelyMail Catch-All{prev_txt} and registrar TXT verification records are disabled on {domain_name} '
         f'because authoritative nameservers were switched to {mp_label} ({ns_txt}). '
         f'Email routing and zone TXT records remain suspended until base_nameservers{base_txt} are restored.'
     )
+    if has_external_unstoppable and (mp_key or '').strip().lower() != 'unstoppable':
+        msg += (
+            ' Unstoppable Domains warning: this domain has an active external Unstoppable listing whose '
+            'verification TXT record must remain permanent - switching nameservers to an external marketplace '
+            'risks disabling the Unstoppable listing until base nameservers and the verification TXT are restored.'
+        )
+    return msg
 
 
 # --- Sales Page HTTPS engine 100% Native API & .env variables (zero third-party external service) ---
@@ -8717,32 +9404,26 @@ def _https_lander_badge(domain: dict):
         return None
     if lk == 'sovereign':
         return 'Sovereign Lander (VPS)'
+    if lk in ('spaceship', 'sellerhub'):
+        return 'Live SSL SellerHub'
     if reg == 'spaceship':
-        if lk in ('spaceship', 'sellerhub'):
-            return 'Live SSL SellerHub'
         if lk in SALES_LANDER_KEYS:
             return 'Manual 301 (Spaceship) -> ' + lk
         return None
     if 'unstoppable' in reg and lk in SALES_LANDER_KEYS:
         if lk == 'unstoppable':
             return 'Live SSL Unstoppable'
-        if lk in ('spaceship', 'sellerhub'):
-            return None
         return '301 HTTPS -> ' + lk
     if reg == 'namecheap' and lk in SALES_LANDER_KEYS:
-        if lk in ('spaceship', 'sellerhub'):
-            return None
         return '301 HTTP -> ' + lk
     if reg == 'porkbun' and lk in SALES_LANDER_KEYS:
-        if lk in ('spaceship', 'sellerhub'):
-            return None
         return '301 HTTPS (Porkbun) -> ' + lk
     if reg == 'godaddy' and lk in SALES_LANDER_KEYS:
-        if lk in ('spaceship', 'sellerhub'):
-            return None
         return '301 HTTP (GoDaddy) -> ' + lk
-    if reg == 'dynadot' and lk == 'dynadot':
-        return 'Dynadot native lander'
+    if reg == 'dynadot' and lk in SALES_LANDER_KEYS:
+        if lk == 'dynadot':
+            return 'Dynadot native lander'
+        return '301 HTTP (Dynadot) -> ' + lk
     return None
 
 
@@ -8760,18 +9441,20 @@ def _get_lander_dns_targets(lander_key: str, domain_name: str, registrar_name: s
     result = {
         'a_record': None, 'a_records': [], 'cname_www': None,
         'redirect_301': None, 'listing_page': False, 'url301': None,
-        'porkbun_forward': None, 'godaddy_forward': None,
+        'porkbun_forward': None, 'godaddy_forward': None, 'dynadot_forward': None,
         'native_registrar_lander': False, 'badge': None,
     }
 
+    if lk in ('spaceship', 'sellerhub'):
+        fsp_ips = _get_spaceship_fsp_a_records()
+        _, env_cname = _get_env_lander_dns('spaceship', domain_name)
+        result['a_records'] = fsp_ips
+        result['a_record'] = fsp_ips[0] if fsp_ips else None
+        result['cname_www'] = env_cname or domain_name
+        result['badge'] = 'Live SSL SellerHub'
+        return result
+
     if reg_low == 'spaceship':
-        if lk in ('spaceship', 'sellerhub'):
-            fsp_ips = _get_spaceship_fsp_a_records()
-            _, env_cname = _get_env_lander_dns('spaceship', domain_name)
-            result['a_records'] = fsp_ips
-            result['a_record'] = fsp_ips[0] if fsp_ips else None
-            result['cname_www'] = env_cname or domain_name
-            result['badge'] = 'Live SSL SellerHub'
         return result
 
     target_url = _build_lander_redirect_url(lk, domain_name, conn=conn)
@@ -8804,9 +9487,21 @@ def _get_lander_dns_targets(lander_key: str, domain_name: str, registrar_name: s
             result['badge'] = f'301 HTTP (GoDaddy) -> {lk}'
         return result
 
-    if lk == 'dynadot' and reg_low == 'dynadot':
-        result['native_registrar_lander'] = True
-        result['badge'] = 'Dynadot native lander'
+    if reg_low == 'dynadot':
+        if lk == 'dynadot':
+            result['native_registrar_lander'] = True
+            result['badge'] = 'Dynadot native lander'
+            return result
+        env_a, env_cname = _get_env_lander_dns(lk, domain_name)
+        if env_a or env_cname:
+            result['a_records'] = env_a
+            result['a_record'] = env_a[0] if env_a else None
+            result['cname_www'] = env_cname
+            result['badge'] = f'DNS Lander -> {lk}'
+            return result
+        if target_url:
+            result['dynadot_forward'] = target_url
+            result['badge'] = f'301 HTTP (Dynadot) -> {lk}'
         return result
 
     env_a, env_cname = _get_env_lander_dns(lk, domain_name)
@@ -9030,20 +9725,8 @@ def _teardown_registrar_forwarding(adapter, domain_name: str, provider_name: str
                               'detail': f'Namecheap forwarding teardown warning: {msg[:140]}'})
         return True, None
 
-    # 5. Dynadot teardown (disable_for_sale + set_dns2 without forward/stealth)
+    # 5. Dynadot teardown (set_dns2 without forward/stealth; keep marketplace listing active)
     if 'dynadot' in prov_low or isinstance(adapter, DynadotAdapter):
-        if target_lander != 'dynadot' and hasattr(adapter, 'disable_for_sale'):
-            try:
-                fs_res = adapter.disable_for_sale(clean)
-                if isinstance(fs_res, dict) and fs_res.get('disabled'):
-                    steps.append({'step': 'teardown_for_sale', 'status': 'ok',
-                                  'detail': f'Dynadot for-sale listing disabled on {clean} before DNS update'})
-            except Exception as exc:
-                msg = str(exc)
-                if is_forwarding_lock_error(msg):
-                    lock = _make_blocking_lock('Dynadot', clean, 'dynadot_for_sale_lock', msg)
-                    steps.append({'step': 'teardown_for_sale', 'status': 'failed', 'detail': lock['manual_action']})
-                    return False, lock
         if hasattr(adapter, 'clear_forwarding'):
             try:
                 dy_res = adapter.clear_forwarding(clean)
@@ -9598,6 +10281,9 @@ def _build_lander_result(
     base_nameservers: str = None,
     current_nameservers: str = None,
     display: dict = None,
+    warning: str = '',
+    code: str = None,
+    preflight_warnings: list = None,
 ) -> dict:
     disp = display if isinstance(display, dict) else {}
     out = {
@@ -9619,6 +10305,12 @@ def _build_lander_result(
         'lander_active_label': disp.get('lander_active_label', ''),
         'catchall_impacted_by_ns': bool(disp.get('catchall_impacted_by_ns', False)),
     }
+    if warning:
+        out['warning'] = warning
+    if code:
+        out['code'] = code
+    if preflight_warnings:
+        out['preflight_warnings'] = list(preflight_warnings)
     if catchall_status is not None:
         out['catchall_status'] = catchall_status
     if base_nameservers is not None:
@@ -9626,6 +10318,110 @@ def _build_lander_result(
     if current_nameservers is not None:
         out['current_nameservers'] = current_nameservers
     return out
+
+
+def _maybe_detach_caprover_for_domain(prev_lander: str, target_lander: str, domain_name: str, steps: list) -> None:
+    """Detach domain + www from CapRover App 2 when leaving the sovereign lander."""
+    if prev_lander != 'sovereign' or target_lander == 'sovereign':
+        return
+    if not CAPROVER.is_configured():
+        return
+    try:
+        det = CAPROVER.detach_domain(domain_name, include_www=True)
+        if det.get('success'):
+            steps.append({
+                'step': 'caprover_detach',
+                'status': 'ok',
+                'detail': f"CapRover custom domains detached from '{det.get('app_name')}' ({domain_name}, www.{domain_name}).",
+            })
+        else:
+            steps.append({
+                'step': 'caprover_detach',
+                'status': 'warning',
+                'detail': f"CapRover detach warning: {str(det.get('error') or 'failed')[:140]}",
+            })
+    except Exception as exc:
+        steps.append({
+            'step': 'caprover_detach',
+            'status': 'warning',
+            'detail': f"CapRover detach failed: {str(exc)[:140]}",
+        })
+
+
+def _collect_ns_takeover_preflight_warnings(adapter, domain_name: str, registrar_name: str = '') -> list:
+    """Inspects existing DNS records (best-effort) before ns_takeover and returns non-blocking warnings
+    for active email (MX/SPF/DKIM/DMARC), non-parked subdomains, and Namecheap URL forwarding."""
+    if adapter is None or not hasattr(adapter, 'list_dns_records'):
+        return []
+    try:
+        recs = (adapter.list_dns_records(domain_name) or {}).get('records') or []
+    except Exception:
+        return []
+    clean = str(domain_name or '').strip().lower()
+    reg_low = str(registrar_name or '').strip().lower()
+    has_mail = False
+    subdomains = []
+    nc_fwds = 0
+    apex_hosts = {'', '@', clean, 'www', f'www.{clean}'}
+    for r in recs:
+        if not isinstance(r, dict):
+            continue
+        rtype = str(r.get('type') or '').strip().upper()
+        host = str(r.get('host') or r.get('name') or '@').strip().lower() or '@'
+        val = str(r.get('value') or r.get('address') or r.get('exchange') or r.get('content') or '').strip().lower()
+        if rtype == 'MX':
+            has_mail = True
+        elif rtype == 'TXT' and (
+            'v=spf1' in val or 'v=dmarc1' in val or 'v=dkim1' in val
+            or '_dmarc' in host or '_domainkey' in host
+        ):
+            has_mail = True
+        elif rtype in ('A', 'AAAA', 'CNAME') and host not in apex_hosts:
+            if host not in subdomains:
+                subdomains.append(host)
+        elif 'namecheap' in reg_low and rtype in ('URL', 'URL301', 'FRAME'):
+            nc_fwds += 1
+
+    warnings = []
+    if has_mail:
+        warnings.append(
+            f'Pre-flight warning: active email records (MX/SPF/DKIM/DMARC) detected on {clean}; '
+            'NS takeover will suspend mail delivery until base nameservers are restored.'
+        )
+    if subdomains:
+        warnings.append(
+            f'Pre-flight warning: non-parked subdomain record(s) ({", ".join(subdomains[:5])}) '
+            f'detected on {clean}; NS takeover will break subdomain resolution.'
+        )
+    if nc_fwds:
+        warnings.append(
+            f'Pre-flight warning: {nc_fwds} active Namecheap forwarding rule(s) (URL/URL301/FRAME) '
+            'detected; setCustom will disable URL and email forwarding until BasicDNS is restored.'
+        )
+    return warnings
+
+
+def _append_spaceship_sellerhub_ssl_warning(cursor, domain_name: str, steps: list) -> str:
+    """Emits an explicit warning if Spaceship lander is applied while SellerHub mirror is not onsale."""
+    sh_row = cursor.execute(
+        "SELECT status FROM sellerhub_sync WHERE lower(domain_name) = ?",
+        (domain_name,),
+    ).fetchone()
+    sh_status = (sh_row['status'] or '').strip().lower() if sh_row else ''
+    if sh_status == 'onsale':
+        return ''
+    status_label = sh_status or 'not listed'
+    warn_msg = (
+        f"Spaceship edge requires a verified SellerHub listing (status 'onsale') before issuing the SSL "
+        f"certificate and serving the lander (current SellerHub mirror status for {domain_name}: '{status_label}'). "
+        f"Note: status 'onSale' alone is not enough - verify that the \"For Sale Page\" toggle is ON in the "
+        f"Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only controllable via the "
+        f"SellerHub UI or Spaceship MCP marketplace_listing_update with OAuth). "
+        f"Until enabled, HTTPS probes can fail with a TLS alert or ERR_EMPTY_RESPONSE; or switch to "
+        f"Sovereign Lander (VPS, White-Label) (0% commission) as a 100% automatic HTTPS alternative."
+    )
+    steps.append({'step': 'sellerhub_ssl_warning', 'status': 'warning', 'detail': warn_msg})
+    return warn_msg
 
 
 def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str = 'dns_safe', allow_ns_change: bool = False) -> dict:
@@ -9641,6 +10437,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
     domain_name = str(domain['domain_name'] or '').strip().lower()
     lk = (lander_key or 'none').strip().lower()
     strat = (strategy or 'dns_safe').strip().lower()
+    prev_lander = str(domain.get('sales_lander') or '').strip().lower()
 
     # --- Phase 0: Pre-Flight ---
     if lk not in SALES_LANDER_KEYS:
@@ -9656,26 +10453,31 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             error=f'Invalid lander strategy: {strat} (expected dns_safe or ns_takeover)',
         )
 
-    # Strict Cloudflare lock: NO sales lander of ANY kind (including sovereign) on Cloudflare zones.
+    # Strict Cloudflare guard: dns_safe Sales Landers are ALWAYS blocked (403)
+    # on Cloudflare zones, even if ns_locked=0 or records_unlocked=1.
+    # ns_takeover is allowed ONLY when DB knows the CF zone AND ns_locked=0.
     _, is_on_cf = _cloudflare_locked(cursor, domain_id)
-    if is_on_cf:
-        cf_step = {
-            'step': 'cloudflare_guard',
-            'status': 'failed',
-            'detail': f'Forbidden: {domain_name} is an active website on Cloudflare. All sales landers are blocked.',
-        }
-        return _build_lander_result(
-            False, domain_name, lk,
-            lander_status='blocked_cloudflare', strategy=strat, https_mode='none',
-            steps=[cf_step], http_status=403,
-            error=f'Forbidden: {domain_name} is on Cloudflare (active website, sales lander forbidden).',
-        )
-
     lock_row = cursor.execute(
-        "SELECT ns_locked, records_unlocked, base_nameservers FROM domains WHERE id = ?",
+        "SELECT ns_locked, records_unlocked, base_nameservers, dns_provider, current_nameservers FROM domains WHERE id = ?",
         (domain_id,),
     ).fetchone()
     ns_locked_flag = int((lock_row['ns_locked'] if lock_row else domain.get('ns_locked')) or 0) == 1
+    if is_on_cf:
+        lock_ns_list = [n.strip() for n in ((lock_row['current_nameservers'] if lock_row else domain.get('current_nameservers')) or '').split(',') if n.strip()]
+        db_known_cf = (((lock_row['dns_provider'] if lock_row else domain.get('dns_provider')) or '').strip().lower() == 'cloudflare') or RegistrarManager.is_cloudflare_ns(lock_ns_list)
+        if strat != 'ns_takeover' or not db_known_cf or ns_locked_flag:
+            cf_step = {
+                'step': 'cloudflare_guard',
+                'status': 'failed',
+                'detail': f'Forbidden: {domain_name} is an active website on Cloudflare. Sales landers in {strat} mode are blocked.',
+            }
+            return _build_lander_result(
+                False, domain_name, lk,
+                lander_status='blocked_cloudflare', strategy=strat, https_mode='none',
+                steps=[cf_step], http_status=403,
+                error=f'Forbidden: {domain_name} is on Cloudflare (active website, sales lander forbidden).',
+            )
+    atom_prem_active = _is_atom_premium_active(cursor, domain_name)
 
     if strat == 'ns_takeover':
         if not allow_ns_change:
@@ -9693,6 +10495,24 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 steps=[{'step': 'ns_takeover_guard', 'status': 'failed',
                         'detail': f'Nameservers are locked (ns_locked=1) on {domain_name}.'}],
                 error=f'Forbidden: nameservers are locked (ns_locked=1) on {domain_name}.',
+            )
+        if atom_prem_active and lk != 'atom':
+            msg_prem = (
+                f'ERR_EXCLUSIVE_NS_LOCK: {domain_name} has an active Atom Premium listing and must remain on '
+                f'ns1.atom.com / ns2.atom.com until a 30-day manual removal notice completes on the Atom dashboard.'
+            )
+            audit_dns(
+                conn, domain_id, 'sales_lander_blocked', domain.get('registrar') or 'Registrar',
+                {'lander': lk, 'strategy': strat, 'reason': 'exclusive_ns_lock'},
+                'blocked',
+            )
+            conn.commit()
+            return _build_lander_result(
+                False, domain_name, lk,
+                lander_status='blocked_atom_premium_exclusive_lock', strategy=strat, http_status=409,
+                code='exclusive_ns_lock',
+                steps=[{'step': 'atom_premium_exclusive_guard', 'status': 'failed', 'detail': msg_prem}],
+                error=msg_prem,
             )
         if lk not in NS_TAKEOVER_PRESETS:
             return _build_lander_result(
@@ -9741,7 +10561,8 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             msg = (
                 f'{domain_name} has an Atom Premium listing: Atom requires authoritative '
                 'nameservers ns1.atom.com / ns2.atom.com (retry with strategy="ns_takeover" '
-                'and allow_ns_change=True).'
+                'and allow_ns_change=True). Note: removing an Atom Premium listing requires '
+                'a 30-day manual removal notice on the Atom dashboard.'
             )
             return _build_lander_result(
                 False, domain_name, lk,
@@ -9781,6 +10602,96 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
     else:
         cur_ns = [n.strip() for n in (domain.get('current_nameservers') or '').split(',') if n.strip()]
 
+    # Auto-heal parking / foreign-registrar NS BEFORE Phase 1 & Phase 2 (dns_safe only).
+    needs_ns_heal, heal_kind, heal_src = _is_parking_or_foreign_ns(cur_ns, registrar_name)
+    if needs_ns_heal and strat == 'dns_safe' and lk != 'none':
+        if atom_prem_active and lk != 'atom':
+            msg_prem = (
+                f'ERR_EXCLUSIVE_NS_LOCK: {domain_name} has an active Atom Premium listing and must remain on '
+                f'ns1.atom.com / ns2.atom.com until a 30-day manual removal notice completes on the Atom dashboard.'
+            )
+            audit_dns(
+                conn, domain_id, 'sales_lander_blocked', registrar_name or 'Registrar',
+                {'lander': lk, 'strategy': strat, 'reason': 'exclusive_ns_lock', 'active_ns_source': heal_src},
+                'blocked',
+            )
+            conn.commit()
+            return _build_lander_result(
+                False, domain_name, lk,
+                lander_status='blocked_atom_premium_exclusive_lock', strategy=strat, http_status=409,
+                code='exclusive_ns_lock',
+                steps=[{'step': 'atom_premium_exclusive_guard', 'status': 'failed', 'detail': msg_prem}],
+                error=msg_prem,
+            )
+        if ns_locked_flag:
+            msg_lk = (
+                f'Forbidden: nameservers are locked (ns_locked=1) on {domain_name} '
+                f'(currently on {heal_src or "external NS"}). Unlock NS first to restore '
+                f'{registrar_name or "registrar"} DNS before switching lander.'
+            )
+            audit_dns(
+                conn, domain_id, 'sales_lander_blocked', registrar_name or 'Registrar',
+                {'lander': lk, 'strategy': strat, 'reason': 'ns_locked', 'active_ns_source': heal_src},
+                'blocked',
+            )
+            conn.commit()
+            return _build_lander_result(
+                False, domain_name, lk,
+                lander_status='blocked_ns_locked', strategy=strat, http_status=403,
+                steps=[{'step': 'ns_autoheal_guard', 'status': 'failed', 'detail': msg_lk}],
+                error=msg_lk,
+            )
+        restored_ok, restored_ns, restore_note = _restore_to_base_ns(
+            conn, domain, reg_adapter, reg_api_status, steps
+        )
+        if restored_ok:
+            if restored_ns:
+                cur_ns = list(restored_ns)
+            domain = dict(domain)
+            domain['current_nameservers'] = ','.join(cur_ns)
+            dns_provider_name = registrar_name
+            dns_adapter = reg_adapter
+            dns_api_ok = reg_api_ok
+            dns_api_status = reg_api_status
+            dns_prov_low = reg_low
+            txt_route = 'registrar' if reg_api_ok else 'manual'
+            if registrar_name:
+                cursor.execute(
+                    "UPDATE domains SET dns_provider = ? WHERE id = ? "
+                    "AND lower(COALESCE(dns_provider, '')) != 'cloudflare'",
+                    (registrar_name, domain_id),
+                )
+                conn.commit()
+        elif restore_note in ('manual_required', 'no_base'):
+            cur_ns_str = ','.join(cur_ns)
+            disp_man = _resolve_sales_lander_display({
+                'registrar': registrar_name,
+                'dns_provider': domain.get('dns_provider'),
+                'current_nameservers': cur_ns_str,
+                'sales_lander': domain.get('sales_lander') or '',
+            })
+            return _build_lander_result(
+                True, domain_name, lk,
+                lander_status='manual_required', strategy=strat, https_mode='manual_required',
+                steps=steps, http_status=200, dns_configured=False,
+                current_nameservers=cur_ns_str,
+                base_nameservers=(lock_row['base_nameservers'] if lock_row else domain.get('base_nameservers')) or '',
+                display=disp_man,
+            )
+        else:
+            err_msg = f'Failed to restore {registrar_name or "registrar"} nameservers from {heal_src or "parking NS"} ({restore_note}).'
+            audit_dns(
+                conn, domain_id, 'sales_lander_error', registrar_name or 'Registrar',
+                {'lander': lk, 'strategy': strat, 'restore_note': restore_note, 'source': heal_src},
+                'error',
+            )
+            conn.commit()
+            return _build_lander_result(
+                False, domain_name, lk,
+                lander_status='error', strategy=strat, https_mode='none',
+                steps=steps, error=err_msg, http_status=400, dns_configured=False,
+            )
+
     # --- Phase 1: Teardown / Unlock Forwarding ---
     if dns_api_ok and strat == 'dns_safe':
         unlocked, blocking_lock = _teardown_registrar_forwarding(
@@ -9800,11 +10711,6 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 dns_configured=False,
             )
 
-    # Restore registrar base NS if currently parked on external marketplace NS (dns_safe only).
-    parked = _parking_marketplace(cur_ns) or _detect_ns_lander_provider(cur_ns, domain.get("registrar") or "")
-    if parked and lk != 'none' and strat == 'dns_safe':
-        _restore_to_base_ns(conn, domain, reg_adapter, reg_api_status, steps)
-
     # --- Phase 2: Apply ---
     if lk == 'none':
         lock_box = {}
@@ -9823,6 +10729,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 blocking_lock=lock, steps=steps, error=lock.get('manual_action') or lock.get('error'),
                 http_status=409, dns_configured=False,
             )
+        _maybe_detach_caprover_for_domain(prev_lander, 'none', domain_name, steps)
         cursor.execute("UPDATE domains SET sales_lander = '', landing_page_url = '' WHERE id = ?", (domain_id,))
         audit_dns(conn, domain_id, 'sales_lander_cleared', dns_provider_name or registrar_name, {'lander': 'none'}, 'success')
         conn.commit()
@@ -9859,15 +10766,33 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 'detail': f'Original nameservers saved for 1-click restore: {saved_base_str}',
             })
         prev_ca = str(domain.get('catchall_status') or '').strip()
+        has_ext_ud = _has_active_external_unstoppable_listing(
+            cursor, domain_name, registrar_name, domain.get('marketplaces') or ''
+        )
+        pf_adapter = dns_adapter if dns_api_ok else (reg_adapter if reg_api_ok else None)
+        preflight_warnings = _collect_ns_takeover_preflight_warnings(pf_adapter, domain_name, registrar_name)
+        if preflight_warnings:
+            steps.append({
+                'step': 'preflight_warnings',
+                'status': 'warning',
+                'detail': ' | '.join(preflight_warnings),
+            })
         pushed_ns, ns_err = _push_ns(domain, reg_adapter, preset_ns, reg_api_status, steps, 'ns_takeover')
         if pushed_ns:
+            _maybe_detach_caprover_for_domain(prev_lander, lk, domain_name, steps)
             lander_url = f'https://{domain_name}'
             mkt = set(m.strip() for m in (domain.get('marketplaces') or '').split(',') if m.strip())
             mkt.add(lk)
             ns_csv = ','.join(preset_ns)
+            cur_dns_prov = (lock_row['dns_provider'] if lock_row else domain.get('dns_provider')) or ''
+            new_dns_prov = (
+                _non_cf_provider_for_ns(preset_ns, registrar_name)
+                if cur_dns_prov.strip().lower() == 'cloudflare'
+                else cur_dns_prov
+            )
             disp_after = _resolve_sales_lander_display({
                 'registrar': registrar_name,
-                'dns_provider': domain.get('dns_provider'),
+                'dns_provider': new_dns_prov,
                 'current_nameservers': ns_csv,
                 'sales_lander': lk,
             })
@@ -9875,11 +10800,14 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             new_ca_status = prev_ca
             if disp_after['catchall_impacted_by_ns']:
                 new_ca_status = 'Disabled'
-                ca_warn = _build_catchall_disabled_warning(domain_name, lk, preset_ns, prev_ca, saved_base_str)
+                ca_warn = _build_catchall_disabled_warning(
+                    domain_name, lk, preset_ns, prev_ca, saved_base_str,
+                    has_external_unstoppable=has_ext_ud,
+                )
                 cursor.execute(
-                    "UPDATE domains SET current_nameservers = ?, sales_lander = ?, landing_page_url = ?, "
+                    "UPDATE domains SET current_nameservers = ?, dns_provider = ?, sales_lander = ?, landing_page_url = ?, "
                     "marketplaces = ?, dns_configured = 1, catchall_status = ? WHERE id = ?",
-                    (ns_csv, lk, lander_url, ','.join(sorted(mkt)), new_ca_status, domain_id),
+                    (ns_csv, new_dns_prov, lk, lander_url, ','.join(sorted(mkt)), new_ca_status, domain_id),
                 )
                 steps.append({
                     'step': 'catchall_disabled_by_ns',
@@ -9888,9 +10816,9 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 })
             else:
                 cursor.execute(
-                    "UPDATE domains SET current_nameservers = ?, sales_lander = ?, landing_page_url = ?, "
+                    "UPDATE domains SET current_nameservers = ?, dns_provider = ?, sales_lander = ?, landing_page_url = ?, "
                     "marketplaces = ?, dns_configured = 1 WHERE id = ?",
-                    (ns_csv, lk, lander_url, ','.join(sorted(mkt)), domain_id),
+                    (ns_csv, new_dns_prov, lk, lander_url, ','.join(sorted(mkt)), domain_id),
                 )
             audit_dns(
                 conn, domain_id, 'sales_lander_ns_takeover', registrar_name,
@@ -9907,6 +10835,8 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 base_nameservers=saved_base_str,
                 current_nameservers=ns_csv,
                 display=disp_after,
+                warning=(_append_spaceship_sellerhub_ssl_warning(cursor, domain_name, steps) if lk == 'spaceship' else ''),
+                preflight_warnings=preflight_warnings,
             )
         if reg_api_ok and ns_err:
             audit_dns(
@@ -9943,7 +10873,10 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             'sales_lander': lk,
         })
         manual_warn = (
-            _build_catchall_disabled_warning(domain_name, lk, preset_ns, prev_ca, saved_base_str)
+            _build_catchall_disabled_warning(
+                domain_name, lk, preset_ns, prev_ca, saved_base_str,
+                has_external_unstoppable=has_ext_ud,
+            )
             if disp_target['catchall_impacted_by_ns'] else ''
         )
         return _build_lander_result(
@@ -9955,6 +10888,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             base_nameservers=saved_base_str,
             current_nameservers=cur_ns_str,
             display=disp_manual,
+            preflight_warnings=preflight_warnings,
         )
 
     # Sovereign VPS lander (non-Cloudflare only)
@@ -10000,6 +10934,55 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 http_status=409, dns_configured=False,
             )
 
+        caprover_status = None
+        if dns_pushed and CAPROVER.is_configured():
+            try:
+                cap_res = CAPROVER.provision_domain(domain_name, include_www=True)
+                caprover_status = cap_res.get('status')
+                if cap_res.get('attached'):
+                    steps.append({
+                        'step': 'caprover_attach',
+                        'status': 'ok',
+                        'detail': (
+                            f"CapRover custom domains attached on '{cap_res.get('app_name')}' "
+                            f"({domain_name}, www.{domain_name})."
+                        ),
+                    })
+                    if cap_res.get('ssl_pending'):
+                        steps.append({
+                            'step': 'caprover_ssl',
+                            'status': 'ssl_pending',
+                            'detail': (
+                                f"CapRover SSL pending DNS propagation (ssl_pending) for "
+                                f"{domain_name} + www.{domain_name}."
+                            ),
+                        })
+                    elif cap_res.get('ssl_enabled'):
+                        steps.append({
+                            'step': 'caprover_ssl',
+                            'status': 'ok',
+                            'detail': f"CapRover Let's Encrypt SSL enabled for {domain_name} + www.{domain_name}.",
+                        })
+                    else:
+                        steps.append({
+                            'step': 'caprover_ssl',
+                            'status': 'warning',
+                            'detail': f"CapRover SSL not enabled: {str(cap_res.get('error') or 'unknown')[:140]}",
+                        })
+                else:
+                    steps.append({
+                        'step': 'caprover_attach',
+                        'status': 'warning',
+                        'detail': f"CapRover attach failed: {str(cap_res.get('error') or 'unknown')[:140]}",
+                    })
+            except Exception as exc:
+                caprover_status = 'error'
+                steps.append({
+                    'step': 'caprover_attach',
+                    'status': 'warning',
+                    'detail': f"CapRover provisioning error: {str(exc)[:140]}",
+                })
+
         cursor.execute(
             "UPDATE domains SET sales_lander = 'sovereign', landing_page_url = '', dns_configured = ? WHERE id = ?",
             (1 if dns_pushed else 0, domain_id),
@@ -10012,6 +10995,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 'vps_ip_source': vps_source,
                 'route': txt_route,
                 'dns_pushed': dns_pushed,
+                'caprover_status': caprover_status,
             },
             'success' if dns_pushed else 'manual',
         )
@@ -10032,6 +11016,11 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             (domain_id,),
         ).fetchone()
         disp_sov = _resolve_sales_lander_display(row_sov or {'registrar': registrar_name, 'sales_lander': 'sovereign', 'current_nameservers': ','.join(cur_ns)})
+        sov_warning = ''
+        if caprover_status == 'error':
+            sov_warning = f'CapRover provisioning failed for {domain_name} (DNS pointed to VPS; check CapRover logs).'
+        elif caprover_status == 'ssl_pending':
+            sov_warning = f"CapRover Let's Encrypt SSL pending DNS propagation for {domain_name}."
         return _build_lander_result(
             True, domain_name, 'sovereign',
             lander_status='applied' if dns_pushed else 'manual_required',
@@ -10042,6 +11031,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             current_nameservers=(row_sov['current_nameservers'] if row_sov else ','.join(cur_ns)) or '',
             base_nameservers=(row_sov['base_nameservers'] if row_sov else '') or '',
             catchall_status=(row_sov['catchall_status'] if row_sov else None),
+            warning=sov_warning,
         )
 
     # 4. Native DNS / Forwarding apply per active DNS provider / registrar
@@ -10054,6 +11044,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
     url301 = targets.get('url301')
     porkbun_forward = targets.get('porkbun_forward')
     godaddy_forward = targets.get('godaddy_forward')
+    dynadot_forward = targets.get('dynadot_forward')
     is_native = targets.get('native_registrar_lander')
     https_mode = 'manual_required'
     lock_box = {}
@@ -10074,7 +11065,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 f'Console link (copy): {console_link}'
             ),
         })
-    elif dns_api_ok and (a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward):
+    elif dns_api_ok and (a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward or dynadot_forward):
         if listing_page and hasattr(dns_adapter, 'set_listing_page'):
             try:
                 res = dns_adapter.set_listing_page(domain_name)
@@ -10239,6 +11230,30 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                                       'detail': f'URL301 Namecheap {host}: {str(e)[:140]}'})
                 if nc_ok:
                     https_mode = 'redirect_301_http'
+        elif dynadot_forward:
+            if hasattr(dns_adapter, 'set_forwarding_dns'):
+                try:
+                    dy_fwd = dns_adapter.set_forwarding_dns(domain_name, dynadot_forward)
+                    if isinstance(dy_fwd, dict) and dy_fwd.get('success') is False:
+                        raise RuntimeError(str(dy_fwd.get('error') or 'Dynadot 301 forwarding failed'))
+                    steps.append({
+                        'step': 'lander_redirect_301',
+                        'status': 'ok',
+                        'detail': f'Dynadot 301 HTTP forwarding -> {dynadot_forward} (MX/TXT/NS preserved)',
+                    })
+                    https_mode = 'redirect_301_http'
+                except Exception as e:
+                    err_s = str(e)
+                    if is_forwarding_lock_error(err_s):
+                        lock_box['lock'] = _make_blocking_lock('Dynadot', domain_name, 'dynadot_forwarding_lock', err_s)
+                        steps.append({'step': 'lander_redirect_301', 'status': 'failed',
+                                      'detail': lock_box['lock']['manual_action']})
+                    else:
+                        steps.append({'step': 'lander_redirect_301', 'status': 'failed',
+                                      'detail': f'Dynadot 301 forwarding: {err_s[:140]}'})
+            else:
+                steps.append({'step': 'lander_redirect_301', 'status': 'manual',
+                              'detail': f'Dynadot: set URL Forwarding 301 -> {dynadot_forward}'})
         else:
             # A(@) + CNAME(www): anti-NXDOMAIN order (new A records first, old ones after)
             _apply_web_a_cname_no_nxdomain(dns_adapter, domain_name, a_ips, cname_www, steps, lock_out=lock_box)
@@ -10247,7 +11262,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 for s in steps
             ):
                 https_mode = 'native_ssl'
-    elif not dns_api_ok and (a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward):
+    elif not dns_api_ok and (a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward or dynadot_forward):
         for a_ip in a_ips:
             steps.append({'step': 'lander_a_record', 'status': 'manual',
                           'detail': f'Add manually at {effective_provider_for_plan}: A @ -> {a_ip}'})
@@ -10266,6 +11281,9 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
         if godaddy_forward:
             steps.append({'step': 'lander_redirect_301', 'status': 'manual',
                           'detail': f'GoDaddy: Domain Forwarding 301 -> {godaddy_forward}'})
+        if dynadot_forward:
+            steps.append({'step': 'lander_redirect_301', 'status': 'manual',
+                          'detail': f'Dynadot: URL Forwarding 301 -> {dynadot_forward}'})
         if url301:
             steps.append({'step': 'lander_url301', 'status': 'manual',
                           'detail': f'Namecheap: URL Forwarding 301 -> {url301}'})
@@ -10284,7 +11302,9 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             http_status=409, dns_configured=False,
         )
 
-    has_dns_target = bool(a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward or is_native)
+    _maybe_detach_caprover_for_domain(prev_lander, lk, domain_name, steps)
+
+    has_dns_target = bool(a_ips or cname_www or redirect_301 or listing_page or url301 or porkbun_forward or godaddy_forward or dynadot_forward or is_native)
     has_manual_dns_step = any(s.get('status') == 'manual' for s in steps)
     if not has_dns_target and not has_manual_dns_step:
         steps.append({
@@ -10340,10 +11360,10 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
                 )
             except RuntimeError as e:
                 if '409' in str(e):
-                    rem = AFTERNIC.update_listing(
-                        domain_name, buynow_price=price_bin,
-                        minbid_price=price_min, landing_page='SALES_TYPE', intake_style='BUYNOW',
-                    )
+                    patch_kw = {'buynow_price': price_bin, 'landing_page': 'SALES_TYPE'}
+                    if price_min and float(price_min) <= float(price_bin):
+                        patch_kw['floor_price'] = price_min
+                    rem = AFTERNIC.update_listing(domain_name, **patch_kw)
                 else:
                     raise
             if rem is None:
@@ -10356,19 +11376,35 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
 
     elif lk == 'atom' and ATOM.is_configured():
         try:
+            atom_mode = 'premium' if is_atom_premium else 'standard'
+            atom_note = ''
             try:
-                ATOM.add_domain(domain_name, price_bin, 'premium' if is_atom_premium else 'standard')
+                res_at = ATOM.add_domain(domain_name, price_bin, atom_mode)
+                _validate_atom_write_resp(res_at)
             except RuntimeError as e:
-                if 'already' in str(e).lower() or 'exist' in str(e).lower():
-                    ATOM.update_selling_price(domain_name, price_bin)
+                _at_msg = str(e).lower()
+                if 'already' in _at_msg or 'exist' in _at_msg:
+                    res_at = ATOM.update_selling_price(domain_name, price_bin)
+                    _validate_atom_write_resp(res_at)
+                elif is_atom_premium and any(k in _at_msg for k in ('credit', 'coin', 'insufficient', 'balance')):
+                    atom_mode = 'standard'
+                    atom_note = ' (switched to standard: insufficient Atom AI credits)'
+                    res_at = ATOM.add_domain(domain_name, price_bin, 'standard')
+                    _validate_atom_write_resp(res_at)
+                else:
+                    raise
             steps.append({'step': 'atom_lander', 'status': 'ok',
-                          'detail': f'Atom lander synchronized at ${price_bin:,.0f}'})
+                          'detail': f'Atom lander synchronized at ${price_bin:,.0f} ({atom_mode}){atom_note}'})
         except Exception as e:
             steps.append({'step': 'atom_lander', 'status': 'warning', 'detail': f'Atom API: {str(e)[:120]}'})
 
     elif lk == 'sedo' and SEDO.is_configured():
         try:
             SEDO.upsert_domain(domain_name, price_bin, price_min)
+            _mirror_sedo_domain(
+                cursor, domain_id, domain_name,
+                {'price': price_bin, 'minprice': price_min or 0, 'forsale': 'Y', 'fixedprice': '1'},
+            )
             steps.append({'step': 'sedo_lander', 'status': 'ok',
                           'detail': f'Sedo lander synchronized at ${price_bin:,.0f}'})
         except Exception as e:
@@ -10377,10 +11413,28 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
     elif lk == 'dynadot' and reg_low == 'dynadot':
         if reg_api_ok and hasattr(reg_adapter, 'set_for_sale'):
             try:
-                reg_adapter.set_for_sale(domain_name, price_bin)
-                steps.append({'step': 'dynadot_lander', 'status': 'ok',
-                              'detail': f'Dynadot sales page activated via API at ${price_bin:,.0f}'})
-                https_mode = 'native_ssl'
+                fs_res = reg_adapter.set_for_sale(domain_name, price_bin, min_offer_price=price_min)
+                if isinstance(fs_res, dict) and fs_res.get('manual_required'):
+                    steps.append({
+                        'step': 'dynadot_lander',
+                        'status': 'manual',
+                        'detail': str(
+                            fs_res.get('detail')
+                            or fs_res.get('error')
+                            or 'Unlock domain / Account Security PIN in Dynadot -> Manage Domains -> Unlock Domains, then retry'
+                        ),
+                    })
+                elif isinstance(fs_res, dict) and fs_res.get('success') is False:
+                    steps.append({'step': 'dynadot_lander', 'status': 'warning',
+                                  'detail': f"Dynadot set_for_sale: {str(fs_res.get('error') or 'failed')[:120]}"})
+                else:
+                    _mirror_dynadot_domain(
+                        cursor, domain_id, domain_name,
+                        {'for_sale_type': 'Buy Now', 'price': str(price_bin), 'min_offer_price': price_min},
+                    )
+                    steps.append({'step': 'dynadot_lander', 'status': 'ok',
+                                  'detail': f'Dynadot sales page activated via API at ${price_bin:,.0f}'})
+                    https_mode = 'native_ssl'
             except Exception as e:
                 steps.append({'step': 'dynadot_lander', 'status': 'warning', 'detail': f'Dynadot set_for_sale: {str(e)[:120]}'})
         else:
@@ -10389,16 +11443,39 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
 
     elif lk == 'unstoppable' and UD_MARKET.is_configured():
         try:
-            ud_res = _unstoppable_external_flow(conn, domain_id, domain_name, price_bin, price_min)
-            if isinstance(ud_res, dict) and ud_res.get('status') in ('ok', 'listed'):
-                steps.append({'step': 'unstoppable_lander', 'status': 'ok',
-                              'detail': f'Unstoppable marketplace listing synchronized at ${price_bin:,.0f}'})
+            ud_done = False
+            if 'unstoppable' in reg_low:
+                try:
+                    ud_l = UD_MARKET.get_domain_listing(domain_name)
+                    if isinstance(ud_l, dict) and ud_l.get('id') is not None:
+                        UD_MARKET.update_marketplace_listing(ud_l['id'], price_usd=price_bin, min_offer_usd=price_min)
+                        ud_cur = UD_MARKET.get_domain_listing(domain_name) or ud_l
+                    else:
+                        UD_MARKET.create_marketplace_listing(domain_name, price_bin, min_offer_usd=price_min)
+                        ud_cur = UD_MARKET.get_domain_listing(domain_name) or {
+                            'id': None, 'status': 'active', 'price_usd': price_bin,
+                            'min_offer_usd': price_min, 'active': True, 'raw': {},
+                        }
+                    _mirror_unstoppable_domain(cursor, domain_id, domain_name, ud_cur)
+                    steps.append({'step': 'unstoppable_lander', 'status': 'ok',
+                                  'detail': f'Unstoppable native listing synchronized at ${price_bin:,.0f}'})
+                    ud_done = True
+                except RuntimeError as ue:
+                    uemsg = str(ue).lower()
+                    if not ('outside this account' in uemsg or 'not found in the unstoppable' in uemsg or 'introuvable' in uemsg):
+                        raise
+            if not ud_done:
+                ud_res = _unstoppable_external_flow(conn, domain_id, domain_name, price_bin, price_min)
+                ust = (ud_res.get('status') if isinstance(ud_res, dict) else '') or 'warning'
+                u_step_status = 'ok' if ust in ('ok', 'listed') else (ust if ust in ('pending', 'manual', 'skipped') else 'warning')
+                u_detail = (ud_res.get('detail') if isinstance(ud_res, dict) else '') or f'Unstoppable listing ({ust})'
+                steps.append({'step': 'unstoppable_lander', 'status': u_step_status, 'detail': str(u_detail)[:200]})
         except Exception as e:
             steps.append({'step': 'unstoppable_lander', 'status': 'warning',
                           'detail': f'Unstoppable listing: {str(e)[:120]}'})
 
     # --- Phase 4: Persist & Structured Contract ---
-    lander_url = redirect_301 or porkbun_forward or godaddy_forward or url301 or ''
+    lander_url = redirect_301 or porkbun_forward or godaddy_forward or url301 or dynadot_forward or ''
     if not lander_url:
         if listing_page or a_ips:
             lander_url = f'https://{domain_name}'
@@ -10433,7 +11510,8 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
             'lander': lk, 'strategy': strat, 'https_mode': https_mode,
             'a_records': a_ips, 'cname_www': cname_www,
             'redirect_301': redirect_301, 'porkbun_forward': porkbun_forward,
-            'godaddy_forward': godaddy_forward, 'url301': url301, 'price': price_bin,
+            'godaddy_forward': godaddy_forward, 'dynadot_forward': dynadot_forward,
+            'url301': url301, 'price': price_bin,
         },
         'success' if dns_pushed else 'manual',
     )
@@ -10452,6 +11530,7 @@ def _apply_sales_lander_v2(conn, domain: dict, lander_key: str, *, strategy: str
         current_nameservers=(row_fin['current_nameservers'] if row_fin else ','.join(cur_ns)) or '',
         base_nameservers=(row_fin['base_nameservers'] if row_fin else '') or '',
         catchall_status=(row_fin['catchall_status'] if row_fin else None),
+        warning=(_append_spaceship_sellerhub_ssl_warning(cursor, domain_name, steps) if lk == 'spaceship' else ''),
     )
 
 
@@ -10555,14 +11634,18 @@ def _run_lander_set_bulk(domain_ids, lander, strategy='dns_safe', allow_ns_chang
                 continue
             _, is_on_cf = _cloudflare_locked(cursor, did)
             if is_on_cf:
-                skipped_cf.append(dname)
-                results.append(_build_lander_result(
-                    False, dname, lk,
-                    lander_status='blocked_cloudflare', strategy=strat,
-                    https_mode='none', http_status=403,
-                    error=f'Cloudflare active site: {dname} skipped',
-                ))
-                continue
+                cf_blk = True
+                if strat == 'ns_takeover' and allow_ns_change:
+                    _, cf_blk, _ = _cf_ns_change_blocked(cursor, did)
+                if cf_blk:
+                    skipped_cf.append(dname)
+                    results.append(_build_lander_result(
+                        False, dname, lk,
+                        lander_status='blocked_cloudflare', strategy=strat,
+                        https_mode='none', http_status=403,
+                        error=f'Cloudflare active site: {dname} skipped',
+                    ))
+                    continue
             res = _apply_sales_lander_for_domain(
                 conn, domain, lander,
                 strategy=strat, allow_ns_change=allow_ns_change, return_meta=True,
@@ -12075,6 +13158,7 @@ def _assistant_dns_set_nameservers(domain_id, nameservers, preset_name=None):
         ns_mp = _detect_ns_lander_provider(ns_list, reg_name)
         prev_ca = str(row_before.get('catchall_status') or '').strip()
         if ns_mp:
+            has_ext_ud = False
             conn2 = get_db()
             try:
                 conn2.execute(
@@ -12089,6 +13173,12 @@ def _assistant_dns_set_nameservers(domain_id, nameservers, preset_name=None):
                     'sales_lander': ns_mp,
                     'catchall_status': 'Disabled',
                 }
+                has_ext_ud = _has_active_external_unstoppable_listing(
+                    conn2.cursor(),
+                    after_dict.get('domain_name') or '',
+                    after_dict.get('registrar') or '',
+                    after_dict.get('marketplaces') or '',
+                )
             finally:
                 conn2.close()
             disp = _resolve_sales_lander_display(after_dict)
@@ -12098,6 +13188,7 @@ def _assistant_dns_set_nameservers(domain_id, nameservers, preset_name=None):
                 ns_list,
                 prev_ca,
                 after_dict.get('base_nameservers') or '',
+                has_external_unstoppable=has_ext_ud,
             )
             res['catchall_disabled_warning'] = ca_warn
             res['catchall_status'] = 'Disabled'

@@ -150,7 +150,9 @@ class DynadotV2Client:
                           display_more_listings: Optional[bool] = None,
                           display_trustpilot: Optional[bool] = None,
                           theme: Optional[str] = None) -> Dict[str, Any]:
-        """Publishes or updates an Other Registrar domain listing on the Dynadot marketplace.
+        """Publishes or updates an EXTERNAL-registrar (Other Registrar) domain listing on the Dynadot marketplace.
+        Strictly for domains NOT registered at Dynadot (registrar != 'dynadot'); native Dynadot domains
+        must use DynadotAdapter.set_for_sale (API3 command=set_for_sale) instead.
         API v2 expects prices in CENTS (Long): USD -> cents conversion (x100)."""
         clean = str(domain).strip().lower()
         payload: Dict[str, Any] = {

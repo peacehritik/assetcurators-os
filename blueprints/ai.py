@@ -632,7 +632,7 @@ def api_wino_generate():
         s_map = _get_db_settings_map(conn)
         req_provider = (data.get('provider') or s_map.get('ai_provider') or '').strip().lower() or None
         req_model = (data.get('model') or s_map.get('ai_model') or '').strip() or None
-        evaluate_typesafe = bool(data.get('evaluate_typesafe', True))
+        evaluate_typesafe = bool(data.get('evaluate_typesafe', data.get('evaluate_with_typesafe', False)))
         typesafe_model = (data.get('typesafe_model') or '').strip() or None
         # Select the news sources + rotation strategy.
         news_providers = data.get('news_providers') or data.get('newsProviders')
@@ -1076,11 +1076,12 @@ def api_wino_combine_check():
     checked in parallel (DoH + RDAP, 10 workers) and scored (local + optional TypeSafe Jev)."""
     data = request.json or {}
     try:
+        use_typesafe = bool(data.get('use_typesafe', data.get('evaluate_typesafe', False)))
         result = wino_combine_and_check(
             data.get('left_words') or [],
             data.get('right_words') or [],
             tld=data.get('tld') or '.com',
-            evaluate_typesafe=bool(data.get('evaluate_typesafe', False)),
+            use_typesafe=use_typesafe,
             typesafe_model=data.get('typesafe_model'),
         )
     except WinOError as e:

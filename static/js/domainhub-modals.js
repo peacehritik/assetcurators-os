@@ -92,11 +92,11 @@
         "none": "No active sales lander.",
         "sovereign": "0% marketplace commission (self-hosted Sovereign VPS lander).",
         "unstoppable": "3% commission (Unstoppable Domains Marketplace).",
-        "spaceship": "5% commission (Spaceship SellerHub).",
-        "atom": "7.5% Standard / 25-30% Premium commission (Atom; Premium requires Atom NS).",
+        "spaceship": "10% standard SellerHub commission (SafePay 3%).",
+        "atom": "7.5% Std / 15% Plus / 15-30% Premium (AtomPay 2-4.5%, $100 min; 30-day manual removal notice).",
         "dynadot": "10% commission (Dynadot Marketplace).",
-        "sedo": "10% with Sedo NS / 15% Buy Now commission (Sedo).",
-        "afternic": "15% with Afternic NS / 25% without Afternic NS (Afternic)."
+        "sedo": "10% NS / 15% Buy Now / 20% SedoMLS (Sedo).",
+        "afternic": "15% Basic / 20% Boost with GoDaddy Aftermarket NS vs 25% Basic / 30% Boost without NS ($15 min; 5% Custom Checkout; LTO -5/-10/-15 pts)."
     };
     var DH_NS_TAKEOVER_PRESETS = {
         "afternic": ["ns1.afternic.com", "ns2.afternic.com"],
@@ -113,7 +113,13 @@
         }
         if (!d) return { mode: "none", nsProvider: "", label: "None / Live Site", catchallImpacted: false };
         if (window.hasCloudflareNameservers && window.hasCloudflareNameservers(d)) {
-            return { mode: "cloudflare", nsProvider: "", label: "Active Website (Cloudflare - NS Locked)", catchallImpacted: false };
+            var cfUnlocked = (typeof window.isDomainNsLocked === "function") && !window.isDomainNsLocked(d);
+            return {
+                mode: "cloudflare",
+                nsProvider: "",
+                label: cfUnlocked ? "Active Website (Cloudflare - NS Unlocked)" : "Active Website (Cloudflare - NS Locked)",
+                catchallImpacted: false
+            };
         }
         if (d.lander_active_label && d.lander_delivery_mode) {
             return {
@@ -163,13 +169,11 @@
             truthEl.innerHTML = cachedLines;
         }
 
-        // BATCH-3: the checkboxes are initialized (CF forces the NS
-        // checkbox checked) BEFORE the policy UI render, so the notes are
-        // computed from the live checkbox state from the very first paint.
-        document.getElementById("inspect-ns-locked-cb").checked = openIsCf || window.isDomainNsLocked(d);
+        // Initialize checkboxes from faithful DB/policy state before rendering notes.
+        var nsCbInit = document.getElementById("inspect-ns-locked-cb");
+        nsCbInit.checked = window.isDomainNsLocked(d);
+        nsCbInit.setAttribute("data-cf-prev-locked", nsCbInit.checked ? "1" : "0");
         document.getElementById("inspect-records-unlocked-cb").checked = window.canPushRecordsOnActiveNs(d);
-        // BATCH-2: honest NS/records policy UI (CF: NS checked+disabled,
-        // context notes explaining the effective mode).
         window._dhUpdateInspectDnsPolicyUi();
 
         document.getElementById("inspect-min-offer").value = d.min_offer != null ? d.min_offer : (window.CRM_RUNTIME_CONFIG.defaultMinOfferUsd || "");
@@ -437,7 +441,7 @@
         var warnBox = document.getElementById("act-lander-ns-takeover-warning");
         var d = findDomainInState(dom);
         if (!box || !d) return;
-        if (window.hasCloudflareNameservers(d)) {
+        if (window.hasCloudflareNameservers(d) && window.isDomainNsLocked(d)) {
             box.innerHTML = "";
             if (warnBox) { warnBox.style.display = "none"; warnBox.innerHTML = ""; }
             return;
@@ -447,9 +451,12 @@
         var p = DH_LANDER_HTTPS_PREVIEWS[lander] || DH_LANDER_HTTPS_PREVIEWS["none"];
         var cb = document.getElementById("act-lander-ns-takeover");
         var takeoverOn = Boolean(cb && cb.checked);
+        var isCfUnlocked = window.hasCloudflareNameservers(d) && !window.isDomainNsLocked(d);
         var strategyLine = takeoverOn
             ? "NS Takeover (nameservers replaced: PurelyMail Catch-All and registrar TXT suspended until base NS restored)"
-            : "DNS-Safe (nameservers untouched: Catch-All + marketplace TXT records keep working)";
+            : (isCfUnlocked
+                ? "DNS-Safe is blocked (403) on active Cloudflare zones: check NS Takeover below to switch nameservers away from Cloudflare"
+                : "DNS-Safe (nameservers untouched: Catch-All + marketplace TXT records keep working)");
         if (warnBox) {
             if (!takeoverOn) {
                 warnBox.style.display = "none";
@@ -479,11 +486,22 @@
                     warnBox.style.background = "#fffbeb";
                     warnBox.style.color = "#92400e";
                     var baseInfo = d.base_nameservers ? d.base_nameservers : (d.current_nameservers || "current registrar NS");
+                    var mktTokens = String(d.marketplaces || "").toLowerCase().split(",").map(function (s) { return s.trim(); });
+                    var udSt = String(d.unstoppable_status || "").toLowerCase();
+                    var hasExtUd = regLow.indexOf("unstoppable") === -1 && lander !== "unstoppable" && (
+                        Boolean(d.unstoppable_listed) ||
+                        mktTokens.indexOf("unstoppable") !== -1 ||
+                        (udSt && ["cancelled", "canceled", "deleted", "removed", "sold", "expired", "inactive", "delisted"].indexOf(udSt) === -1)
+                    );
+                    var udWarnHtml = hasExtUd
+                        ? '<div>- <b>Unstoppable Domains warning:</b> active external Unstoppable listing detected - its verification TXT record must remain permanent, and switching nameservers to an external marketplace risks disabling the Unstoppable listing until base nameservers and the TXT record are restored.</div>'
+                        : '';
                     warnBox.innerHTML =
                         '<div><b>Warning - NS Takeover impact on ' + escapeHtml(dom) + ':</b></div>' +
                         '<div>- <b>Target NS:</b> <code>' + escapeHtml(targetNs.join(", ")) + '</code></div>' +
                         '<div>- <b>PurelyMail Catch-All:</b> ' + (caActiveNow ? '<b>CURRENTLY ACTIVE</b> - will be set to <b>Disabled</b> (email catch-all stops working).' : 'will be disabled / blocked while marketplace NS are active.') + '</div>' +
                         '<div>- <b>Registrar TXT records:</b> suspended until you click <b>Restore Original NS</b> (saved base: <code>' + escapeHtml(baseInfo) + '</code>).</div>' +
+                        udWarnHtml +
                         '<div>- <b>Commission:</b> ' + escapeHtml(DH_LANDER_COMMISSION_NOTES[lander] || "See marketplace schedule.") + '</div>';
                 }
             }
@@ -582,12 +600,12 @@
                 restoreBtnHtml;
         }
         if (warnBox) { warnBox.style.display = "none"; warnBox.innerHTML = ""; }
-        if (isCf) {
+        if (isCf && nsLocked) {
             if (cfBox) {
                 cfBox.style.display = "block";
                 cfBox.innerHTML =
-                    '<b style="color:#dc2626;">Active Cloudflare website - Sales Landers are disabled to protect your site.</b><br>' +
-                    'Use Save &amp; Align 6 Marketplaces for TXT verification or Tab 1 for manual DNS records.';
+                    '<b style="color:#dc2626;">Active Cloudflare website - Sales Landers are disabled while NS are locked.</b><br>' +
+                    'Use Save &amp; Align 6 Marketplaces for TXT verification, Tab 1 for manual DNS records, or unlock NS in the Inspection popup to allow NS Takeover.';
             }
             if (sel) sel.disabled = true;
             if (btn) btn.disabled = true;
@@ -596,7 +614,16 @@
             if (fb) fb.innerHTML = "";
             return;
         }
-        if (cfBox) cfBox.style.display = "none";
+        if (isCf && !nsLocked) {
+            if (cfBox) {
+                cfBox.style.display = "block";
+                cfBox.innerHTML =
+                    '<b style="color:#b45309;">Cloudflare domain with Nameservers unlocked (ns_locked = 0):</b> ' +
+                    'direct DNS-Safe Sales Landers remain blocked (403), while <b>NS Takeover</b> (switching nameservers away from Cloudflare) is enabled below.';
+            }
+        } else if (cfBox) {
+            cfBox.style.display = "none";
+        }
         if (sel) sel.disabled = false;
         if (btn) btn.disabled = false;
         if (cb) {
@@ -655,10 +682,27 @@
             );
         }
         var steps = (res.steps || []).filter(function (st) { return st && typeof st === "object"; });
+        // LANDER-V3-2: explicit labels for NS auto-heal and CapRover v2 (Sovereign SSL) steps.
+        var nsCaproverStepLabels = {
+            ns_auto_heal: "NS auto-heal",
+            restore_base_ns: "NS auto-heal (restore base NS)",
+            ud_default_ns_autoheal: "NS auto-heal (Unstoppable default NS)",
+            base_ns_saved: "NS auto-heal (base NS saved)",
+            ns_autoheal_guard: "NS auto-heal guard",
+            caprover_attach: "CapRover v2 (Sovereign SSL) attach",
+            caprover_ssl: "CapRover v2 (Sovereign SSL) certificate",
+            caprover_detach: "CapRover v2 (Sovereign SSL) detach"
+        };
+        var amberStepStatuses = { manual: true, warning: true, ssl_pending: true };
         var stepLines = steps.map(function (st) {
             var stt = String(st.status || "");
-            var color = stt === "ok" ? "#059669" : (stt === "failed" ? "#dc2626" : (stt === "manual" ? "#d97706" : "var(--dh-text-muted)"));
-            return '<div style="color:' + color + ';">[' + escapeHtml(stt) + '] ' + escapeHtml(String(st.step || "")) + (st.detail ? ' - ' + escapeHtml(String(st.detail)) : '') + '</div>';
+            var stName = String(st.step || "");
+            var color = stt === "ok" ? "#059669" : (stt === "failed" ? "#dc2626" : (amberStepStatuses[stt] ? "#d97706" : "var(--dh-text-muted)"));
+            var stepLabel = nsCaproverStepLabels[stName] ? (nsCaproverStepLabels[stName] + " [" + stName + "]") : stName;
+            var pendingBadge = stt === "ssl_pending"
+                ? ' <span class="dh-badge dh-badge-amber" style="font-size:10px; padding:1px 6px;">SSL pending - waiting for DNS propagation</span>'
+                : "";
+            return '<div style="color:' + color + ';">[' + escapeHtml(stt) + '] ' + escapeHtml(stepLabel) + (st.detail ? ' - ' + escapeHtml(String(st.detail)) : '') + pendingBadge + '</div>';
         }).join("");
         blocks.push(
             '<div style="border:1px solid var(--dh-border, #e2e8f0); border-radius:8px; background:var(--dh-bg-subtle, #f8fafc); padding:10px 12px; line-height:1.65;">' +
@@ -679,6 +723,190 @@
         });
         return lines.length ? lines.join("<br>") : "";
     }
+
+    function _fallbackLanderDiagnosis(res) {
+        var v = String((res && res.verdict) || "error");
+        var headline = "Probe Diagnostic Unavailable";
+        var severity = "error";
+        var cause = String((res && (res.warning || res.error)) || "Unable to verify live routing.");
+        var actions = [];
+        if (v === "ok") {
+            severity = "ok";
+            headline = "COMPLIANT: HTTPS serves the " + String(res.lander || "") + " sales page (" + String(res.final_host || res.final_url || "") + ")";
+            cause = "HTTPS completed with valid TLS (HTTP " + String(res.final_status || 200) + ").";
+            actions = ["No action required: live HTTPS sales lander routing is healthy."];
+        } else if (v === "ssl_pending") {
+            severity = "warning";
+            headline = "SSL Pending: HTTP Live, HTTPS Not Ready Yet";
+            actions = ["Wait for SSL certificate issuance and re-run Test the Redirect, or switch to Sovereign Lander."];
+        } else if (v === "http_only") {
+            severity = "warning";
+            headline = "HTTP-Only Forwarding: HTTPS Failed";
+            actions = ["Switch to Sovereign Lander (VPS, White-Label) for full HTTPS and active Catch-All."];
+        } else if (v === "caprover_unattached") {
+            headline = "CapRover Unattached: Default Page Served";
+            actions = ["Attach the domain on CapRover App 2 and enable SSL."];
+        } else if (v === "caprover_redirect_misconfig") {
+            headline = "CapRover Misconfiguration: Redirects to Storefront";
+            actions = ["Disable Redirect all domains to on CapRover App 2."];
+        } else if (v === "dead_page") {
+            headline = "DEAD PAGE (HTTP 404): " + String(res.final_host || res.final_url || "-");
+            actions = ["Verify the listing or switch to Sovereign Lander (Actions Tab 3)."];
+        } else if (v === "mismatch") {
+            headline = "MISMATCH: Expected " + String(res.expected_url || res.lander || "-");
+            actions = ["Inspect DNS records in Actions Tab 1 and re-apply the Sales Page in Tab 3."];
+        } else if (v === "no_lander") {
+            severity = "warning";
+            headline = "No Sales Page (none): Direct Domain Response";
+            actions = ["Apply a Sales Page in Actions Tab 3 if you want visitors to see a lander."];
+        } else {
+            headline = "Probe Failed: Unable to Reach Sales Page";
+            actions = ["Check DNS resolution in Actions Tab 1 and re-test shortly."];
+        }
+        return {
+            code: v,
+            severity: severity,
+            headline: headline,
+            cause: cause,
+            recommended_actions: actions,
+            technical_detail: String((res && res.error) || "")
+        };
+    }
+
+    function _diagPillHtml(label, value, bg, fg, bd) {
+        return '<span style="display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:700; ' +
+            'font-variant-numeric:tabular-nums; padding:2px 8px; border-radius:999px; ' +
+            'background:' + bg + '; color:' + fg + '; border:1px solid ' + bd + ';">' +
+            escapeHtml(label) + ': ' + escapeHtml(value) + '</span>';
+    }
+
+    window._renderLanderDiagnosticCard = function (res) {
+        res = res || {};
+        var diag = (res.diagnosis && typeof res.diagnosis === "object") ? res.diagnosis : _fallbackLanderDiagnosis(res);
+        var sev = String(diag.severity || (res.verdict === "ok" ? "ok" : ((res.verdict === "ssl_pending" || res.verdict === "http_only" || res.verdict === "no_lander") ? "warning" : "error")));
+        var theme = {
+            ok:      { bg: "#ecfdf5", bd: "#86efac", title: "#065f46" },
+            warning: { bg: "#fffbeb", bd: "#fcd34d", title: "#92400e" },
+            error:   { bg: "#fef2f2", bd: "#fca5a5", title: "#991b1b" }
+        }[sev] || { bg: "#fef2f2", bd: "#fca5a5", title: "#991b1b" };
+
+        var pillOk = { bg: "#d1fae5", fg: "#065f46", bd: "#6ee7b7" };
+        var pillWarn = { bg: "#fef3c7", fg: "#92400e", bd: "#fcd34d" };
+        var pillErr = { bg: "#fee2e2", fg: "#991b1b", bd: "#fca5a5" };
+        var pillNeutral = { bg: "#f1f5f9", fg: "#334155", bd: "#cbd5e1" };
+
+        var probes = res.probes || {};
+        var httpsP = probes.https || {};
+        var httpP = probes.http || {};
+
+        var httpsText = "FAILED";
+        var httpsStyle = pillErr;
+        if (res.https_ok === true) {
+            httpsText = httpsP.status ? ("OK (" + String(httpsP.status) + ")") : "OK";
+            httpsStyle = pillOk;
+        } else if (res.verdict === "ssl_pending") {
+            httpsText = "SSL PENDING";
+            httpsStyle = pillWarn;
+        } else if (httpsP.responded && httpsP.status) {
+            httpsText = "HTTP " + String(httpsP.status);
+            httpsStyle = (res.verdict === "no_lander") ? pillWarn : pillErr;
+        }
+
+        var httpText = "FAILED";
+        var httpStyle = pillErr;
+        if (res.http_ok === true) {
+            httpText = httpP.status ? ("OK (" + String(httpP.status) + ")") : "OK";
+            httpStyle = pillOk;
+        } else if (httpP.responded && httpP.status) {
+            httpText = "HTTP " + String(httpP.status);
+            httpStyle = pillWarn;
+        } else if (!probes.http && res.https_ok === true) {
+            httpText = "NOT NEEDED";
+            httpStyle = pillNeutral;
+        }
+
+        var dnsIps = Array.isArray(res.dns_ips) ? res.dns_ips : [];
+        var dnsText = "UNKNOWN";
+        var dnsStyle = pillNeutral;
+        if (dnsIps.length) {
+            dnsText = dnsIps.slice(0, 2).join(", ") + (dnsIps.length > 2 ? (" +" + String(dnsIps.length - 2)) : "");
+            dnsStyle = pillOk;
+        } else if (diag.code === "dns_missing") {
+            dnsText = "MISSING";
+            dnsStyle = pillErr;
+        }
+
+        var headlineHtml = '<div style="font-weight:700; font-size:12.5px; color:' + theme.title + '; line-height:1.45;">' +
+            escapeHtml(String(diag.headline || "Redirect Diagnostic")) + '</div>';
+
+        var savedNoteHtml = "";
+        if (res.lander && res.lander !== "none" && res.saved_lander && res.saved_lander !== res.lander) {
+            savedNoteHtml = '<div style="margin-top:4px; font-size:11.5px; color:#92400e;">' +
+                escapeHtml("Note: portfolio.db has " + String(res.saved_lander) + " stored - to be applied.") + '</div>';
+        }
+
+        var pillsHtml = '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:7px;">' +
+            _diagPillHtml("HTTPS", httpsText, httpsStyle.bg, httpsStyle.fg, httpsStyle.bd) +
+            _diagPillHtml("HTTP", httpText, httpStyle.bg, httpStyle.fg, httpStyle.bd) +
+            _diagPillHtml("DNS Apex", dnsText, dnsStyle.bg, dnsStyle.fg, dnsStyle.bd) +
+            '</div>';
+
+        var causeText = String(diag.cause || "");
+        var causeHtml = causeText
+            ? '<div style="margin-top:8px; font-size:12px; color:#1e293b; line-height:1.5;"><strong>Cause:</strong> ' +
+              escapeHtml(causeText) + '</div>'
+            : "";
+
+        var warnExtraHtml = "";
+        if (res.warning && causeText.indexOf(String(res.warning)) === -1) {
+            warnExtraHtml = '<div style="margin-top:6px; font-size:11.5px; color:#92400e; line-height:1.5;">' +
+                escapeHtml(String(res.warning)) + '</div>';
+        }
+
+        var actions = Array.isArray(diag.recommended_actions) ? diag.recommended_actions : [];
+        var actionsHtml = "";
+        if (actions.length) {
+            actionsHtml = '<div style="margin-top:8px; font-size:12px; color:#1e293b; line-height:1.5;">' +
+                '<strong>Recommended Actions:</strong>' +
+                '<ul style="margin:4px 0 0 18px; padding:0;">' +
+                actions.map(function (a) {
+                    return '<li style="margin-bottom:2px;">' + escapeHtml(String(a)) + '</li>';
+                }).join("") +
+                '</ul></div>';
+        }
+
+        var chainParts = [];
+        var httpsChain = Array.isArray(httpsP.chain) ? httpsP.chain : [];
+        var httpChain = Array.isArray(httpP.chain) ? httpP.chain : [];
+        if (httpsChain.length) {
+            chainParts.push("<div><strong>HTTPS chain:</strong><br>" + httpsChain.map(function (c) {
+                return escapeHtml(String(c.status)) + " " + escapeHtml(String(c.url || ""));
+            }).join("<br>") + "</div>");
+        }
+        if (httpChain.length) {
+            chainParts.push('<div style="margin-top:4px;"><strong>HTTP chain:</strong><br>' + httpChain.map(function (c) {
+                return escapeHtml(String(c.status)) + " " + escapeHtml(String(c.url || ""));
+            }).join("<br>") + "</div>");
+        }
+        if (!chainParts.length && Array.isArray(res.chain) && res.chain.length) {
+            chainParts.push("<div><strong>Redirect chain:</strong><br>" + _landerWatchChainHtml(res) + "</div>");
+        }
+
+        var techStr = String(diag.technical_detail || "");
+        var detailsHtml = "";
+        if (techStr || chainParts.length) {
+            detailsHtml = '<details style="margin-top:8px; font-size:11.5px; color:#334155;">' +
+                '<summary style="cursor:pointer; font-weight:600; color:#334155;">Technical details</summary>' +
+                '<div style="margin-top:6px; padding-top:6px; border-top:1px solid ' + theme.bd + '; line-height:1.55; word-break:break-word;">' +
+                (techStr ? '<div><code>' + escapeHtml(techStr) + '</code></div>' : '') +
+                (chainParts.length ? '<div style="margin-top:6px;">' + chainParts.join("") + '</div>' : '') +
+                '</div></details>';
+        }
+
+        return '<div class="dh-diag-card" style="background:' + theme.bg + '; border:1px solid ' + theme.bd + '; border-radius:8px; padding:10px 12px; color:#1e293b;">' +
+            headlineHtml + savedNoteHtml + pillsHtml + causeHtml + warnExtraHtml + actionsHtml + detailsHtml +
+            '</div>';
+    };
 
     function _landerWatch(dom, lander, boxId, opts) {
         _landerWatchStop(dom);
@@ -709,8 +937,8 @@
                 _landerWatchStop(dom);
                 var mins = Math.round((Date.now() - t0) / 60000 * 10) / 10;
                 box.innerHTML =
-                    '<span style="color:#d97706; font-weight:700;">Not yet compliant after ' + mins + " min.</span><br>" +
-                    '<span style="color:var(--dh-text-secondary);">' + escapeHtml(opts.timeoutMsg || 'Propagation can take up to 30 minutes depending on the registrar. The domain remains fully operational: re-check later with "Test the Redirect". You can close this window.') + '</span>';
+                    '<span style="color:#92400e; font-weight:700;">Not yet compliant after ' + mins + " min.</span><br>" +
+                    '<span style="color:var(--dh-text-secondary);">' + escapeHtml(opts.timeoutMsg || 'Propagation can take up to 30 minutes depending on the registrar. The domain remains operational: re-check later with "Test the Redirect". You can close this window.') + '</span>';
                 window.showDhToast(dom + " : automatic verification ended without COMPLIANT - re-testing in a few minutes.", true);
                 return;
             }
@@ -723,7 +951,7 @@
                 .then(function (res) {
                     if (!res || !res.success) {
                         box.innerHTML =
-                            '<span style="color:#d97706; font-weight:700;">DNS propagation in progress - attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + " s)</span><br>" +
+                            '<span style="color:#92400e; font-weight:700;">DNS propagation in progress - attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + " s)</span><br>" +
                             '<span style="color:var(--dh-text-muted);">Probe unavailable, next verification in ' + delayTxt + '...</span>';
                         schedule();
                         return;
@@ -732,29 +960,26 @@
                         _landerWatchStop(dom);
                         var secs = Math.round((Date.now() - t0) / 1000);
                         box.innerHTML =
-                            '<span style="color:#059669; font-weight:700;">COMPLIANT - PROPAGATION COMPLETE</span> : ' + escapeHtml(dom) + " now redirects to " + escapeHtml(res.lander) + " (" + escapeHtml(res.final_host || res.final_url || "") + ") in " + secs + " s.<br>" +
-                            '<span style="color:var(--dh-text-muted);">Everything is in order, you can close the window.</span>' +
-                            (_landerWatchChainHtml(res) ? "<br>" + _landerWatchChainHtml(res) : "");
+                            '<div style="color:#065f46; font-weight:700; margin-bottom:6px;">COMPLIANT - PROPAGATION COMPLETE (' + secs + ' s)</div>' +
+                            window._renderLanderDiagnosticCard(res);
                         window.showDhToast(dom + " : Sales Page " + res.lander + " compliant - propagation complete (" + secs + " s).");
                         return;
                     }
-                    var curHost = res.final_host || (res.error || "the previous destination");
                     box.innerHTML =
-                        '<span style="color:#d97706; font-weight:700;">DNS propagation in progress - attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + " s)</span><br>" +
-                        (_landerWatchChainHtml(res) ? _landerWatchChainHtml(res) + "<br>" : "") +
-                        '<span style="color:var(--dh-text-muted);">Still redirecting to ' + escapeHtml(curHost) + ". Next automatic verification in " + delayTxt + " (" + escapeHtml(opts.watchNote || 'a 301 generally takes 1 to 10 minutes, up to 30 minutes for some records') + "). You can close this window at any time - nothing is blocked.</span>";
+                        '<div style="color:#92400e; font-weight:700; margin-bottom:6px;">Verification attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + ' s) - next check in ' + delayTxt + '</div>' +
+                        window._renderLanderDiagnosticCard(res);
                     schedule();
                 })
                 .catch(function () {
                     box.innerHTML =
-                        '<span style="color:#d97706; font-weight:700;">DNS propagation in progress - attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + " s)</span><br>" +
+                        '<span style="color:#92400e; font-weight:700;">DNS propagation in progress - attempt ' + attempt + '/' + MAX + ' (' + Math.round((Date.now() - t0) / 1000) + " s)</span><br>" +
                         '<span style="color:var(--dh-text-muted);">Network error, next verification in ' + delayTxt + '...</span>';
                     schedule();
                 });
         }
 
         box.innerHTML =
-            '<span style="color:#d97706; font-weight:700;">Sales Page ' + escapeHtml(lander) + " applied - DNS propagation in progress...</span><br>" +
+            '<span style="color:#92400e; font-weight:700;">Sales Page ' + escapeHtml(lander) + " applied - DNS propagation in progress...</span><br>" +
             '<span style="color:var(--dh-text-secondary);">The redirect generally takes 1 to 10 minutes to take effect (up to 30 minutes for some records). Automatic verification every 20 s - this message updates by itself, there is nothing to do. You can close the window at any time.</span>';
         _landerWatchTimers[dom] = setTimeout(tick, 8000);
     }
@@ -888,10 +1113,25 @@
         var recCb = document.getElementById("inspect-records-unlocked-cb");
         var nsNote = document.getElementById("inspect-ns-lock-policy-note");
         var recNote = document.getElementById("inspect-records-policy-note");
-        // BATCH-3: the notes follow the LIVE checkbox state (not the stale
-        // in-memory domain state): unchecking the records checkbox flips
-        // the note instantly, before any Save.
-        var nsLocked = isCf ? true : (nsCb ? !!nsCb.checked : window.isDomainNsLocked(d));
+        // Live checkbox state: NS checkbox is clickable on Cloudflare too, with
+        // explicit confirmation before unlocking an active Cloudflare zone.
+        var confirmFn = (typeof window !== "undefined" && typeof window.confirm === "function")
+            ? window.confirm
+            : (typeof confirm === "function" ? confirm : null);
+        if (isCf && nsCb && !nsCb.checked && nsCb.getAttribute("data-cf-prev-locked") === "1" && confirmFn) {
+            var okUnlock = confirmFn(
+                "Warning: " + d.domain_name + " uses Cloudflare nameservers (active website). " +
+                "Unlocking nameservers allows NS changes (NS Takeover / Restore NS / DNS Manager) and can take your live site offline. Continue?"
+            );
+            if (!okUnlock) {
+                nsCb.checked = true;
+            }
+        }
+        if (nsCb) {
+            nsCb.setAttribute("data-cf-prev-locked", nsCb.checked ? "1" : "0");
+            nsCb.disabled = false;
+        }
+        var nsLocked = nsCb ? !!nsCb.checked : window.isDomainNsLocked(d);
         var recordsUnlocked = recCb ? !!recCb.checked : window.canPushRecordsOnActiveNs(d);
 
         if (summary) summary.textContent =
@@ -899,22 +1139,22 @@
             (d.current_nameservers || (isCf ? "Cloudflare NS" : "Default"));
         if (badge) badge.textContent = "Route DNS: " + target.provider;
 
-        if (nsCb) {
-            nsCb.checked = isCf || nsLocked;
-            nsCb.disabled = isCf;
-        }
         if (recCb) {
             recCb.disabled = false;
         }
         if (nsNote) {
-            nsNote.textContent = isCf
-                ? "Cloudflare active zone: Nameservers are permanently locked to protect your live website."
-                : "";
+            if (isCf && nsLocked) {
+                nsNote.textContent = "Cloudflare active zone: Nameservers are locked by default to protect your live website. Uncheck to allow NS changes (confirmation required).";
+            } else if (isCf) {
+                nsNote.textContent = "Warning: Nameservers unlocked on this Cloudflare domain. NS changes (NS Takeover / Restore NS / DNS Manager) are allowed and can take your site offline. Direct DNS-Safe Sales Landers remain blocked (403).";
+            } else {
+                nsNote.textContent = "";
+            }
         }
         if (recNote) {
             var modeNote;
             if (isCf && recordsUnlocked) {
-                modeNote = "Cloudflare manual records unlocked: you can add/delete A, CNAME, MX, AAAA, TXT via Cloudflare API. Nameservers stay locked; automatic Sales Landers & bulk Catch-All will NOT overwrite your site; Save & Align 6 Marketplaces pushes TXT via Cloudflare API.";
+                modeNote = "Cloudflare manual records unlocked: you can add/delete A, CNAME, MX, AAAA, TXT via Cloudflare API. Automatic dns_safe Sales Landers & bulk Catch-All will NOT overwrite your site; Save & Align 6 Marketplaces pushes TXT via Cloudflare API.";
             } else if (isCf) {
                 modeNote = "Cloudflare TXT-only mode: Save & Align 6 Marketplaces pushes TXT via Cloudflare API and lists on all 6 marketplaces. Check this box to allow manual A/CNAME/MX edits via Cloudflare API.";
             } else if (nsLocked && !recordsUnlocked) {
@@ -958,14 +1198,6 @@
 
         var nsLocked = document.getElementById("inspect-ns-locked-cb").checked ? 1 : 0;
         var recordsUnlocked = document.getElementById("inspect-records-unlocked-cb").checked ? 1 : 0;
-        // BATCH-2: a Cloudflare domain NEVER unlocks its NS (the backend
-        // answers 403): force ns_locked=1 in the payload while
-        // records_unlocked stays an explicit operator choice (0 or 1).
-        var cfCheckD = findDomainInState(dom);
-        var isCfSave = !!(cfCheckD && window.hasCloudflareNameservers(cfCheckD));
-        if (isCfSave) {
-            nsLocked = 1;
-        }
         var dnrManualEl = document.getElementById("inspect-dnrater-manual-input");
         var dnrManualRaw = dnrManualEl ? String(dnrManualEl.value || "").trim() : "";
         var dnrManualVal = null;
@@ -1028,7 +1260,7 @@
             d.target_price = targetPrice;
             d.ns_locked = nsLocked;
             d.records_unlocked = recordsUnlocked;
-            d.effective_ns_locked = isCfSave ? true : Boolean(nsLocked);
+            d.effective_ns_locked = Boolean(nsLocked);
             d.effective_records_unlocked = Boolean(recordsUnlocked);
             if (dnrManualVal !== null) {
                 d.dnrater_bin_usd = dnrManualVal;
@@ -2034,35 +2266,12 @@
                 .then(function (r) { return r.json(); })
                 .then(function (res) {
                 if (!res || !res.success) {
-                    box.innerHTML = '<span style="color:#dc2626;">Test failed: ' + escapeHtml((res && res.error) || "unknown error") + "</span>";
+                    box.innerHTML = '<div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; padding:10px 12px; color:#991b1b; font-size:12px;">' +
+                        '<strong>Test failed:</strong> ' + escapeHtml((res && res.error) || "unknown error") + "</div>";
                     return;
                 }
                 if (res.verdict === "ok") _landerWatchStop(dom);
-                var chain = res.chain || [];
-                var head;
-                if (res.verdict === "ok") {
-                    head = '<span style="color:#059669; font-weight:700;">COMPLIANT</span>: the domain correctly redirects to the sales page ' + escapeHtml(res.lander) + " (" + escapeHtml(res.final_host || res.final_url || "") + ")";
-                    if (Number(res.final_status) === 403) {
-                        head += ' <span style="color:var(--dh-text-muted);">(403 anti-bot on the sales page: normal, the redirect is compliant)</span>';
-                    }
-                } else if (res.verdict === "dead_page") {
-                    head = '<span style="color:#dc2626; font-weight:700;">DEAD PAGE (404)</span>: the domain redirects to ' + escapeHtml(res.final_host || res.final_url || "-") + " but this page no longer exists (destination disabled). Choose another Sales Page or generate a direct checkout link (tab 4).";
-                } else if (res.verdict === "mismatch") {
-                    head = '<span style="color:#dc2626; font-weight:700;">MISMATCH</span>: expected ' + escapeHtml(res.expected_url || res.lander) + ", got " + escapeHtml(res.final_url || "-");
-                } else if (res.verdict === "no_lander") {
-                    head = '<span style="color:var(--dh-text-secondary); font-weight:700;">No Sales Page (none)</span>: direct response from the domain (HTTP ' + escapeHtml(String(res.final_status || "-")) + " on " + escapeHtml(res.final_host || "-") + ")";
-                } else {
-                    head = '<span style="color:#dc2626; font-weight:700;">Test failed</span>: ' + escapeHtml(res.error || "unknown error");
-                }
-                if (res.lander && res.lander !== "none" && res.saved_lander && res.saved_lander !== res.lander) {
-                    head += ' <span style="color:#d97706;">(portfolio.db has ' + escapeHtml(res.saved_lander) + " stored - to be applied)</span>";
-                }
-                var warnLine = res.warning ? '<br><span style="color:#d97706;">' + escapeHtml(res.warning) + "</span>" : "";
-                var lines = [];
-                for (var i = 0; i < chain.length; i++) {
-                    lines.push(escapeHtml(String(chain[i].status)) + " " + escapeHtml(chain[i].url));
-                }
-                    box.innerHTML = head + warnLine + (lines.length ? "<br>" + lines.join("<br>") : "");
+                box.innerHTML = window._renderLanderDiagnosticCard(res);
                 })
                 .catch(function () {
                     box.innerHTML = '<span style="color:#dc2626;">Network error during the test.</span>';
@@ -3571,13 +3780,20 @@
 
         // Lander sub-options according to the detected registrar
         var landerSel = document.getElementById('add-lander-select');
-        landerSel.innerHTML = '<option value="afternic">Afternic (GoDaddy)</option><option value="atom">Atom</option><option value="sedo">Sedo</option><option value="unstoppable">Unstoppable Marketplace (Listing Page / 301 SSL)</option>';
+        landerSel.innerHTML =
+            '<option value="sovereign">Sovereign Lander (VPS, 0% commission)</option>' +
+            '<option value="spaceship">Spaceship SellerHub (Live SSL A-Records)</option>' +
+            '<option value="afternic">Afternic (GoDaddy)</option>' +
+            '<option value="atom">Atom</option>' +
+            '<option value="sedo">Sedo</option>' +
+            '<option value="unstoppable">Unstoppable Marketplace (Listing Page / 301 SSL)</option>' +
+            '<option value="dynadot">Dynadot (Native / 301)</option>';
         if (reg.indexOf('spaceship') !== -1) {
-            landerSel.insertAdjacentHTML('beforeend', '<option value="spaceship">Spaceship (live page on the domain)</option>');
             landerSel.value = 'spaceship';
-        }
-        if (reg.indexOf('dynadot') !== -1) {
-            landerSel.insertAdjacentHTML('beforeend', '<option value="dynadot">Dynadot (native lander)</option>');
+        } else if (reg.indexOf('dynadot') !== -1) {
+            landerSel.value = 'sovereign';
+        } else {
+            landerSel.value = 'afternic';
         }
 
         function _setRadio(val) {
@@ -3597,8 +3813,8 @@
             _setRadio('keep');
             document.getElementById('add-lander-row').style.display = 'block';
             rec = (reg.indexOf('spaceship') !== -1)
-                ? 'Recommended: Spaceship live page served on the domain (Spaceship registrar). The Afternic NS (15% commission) remain available if you prefer the Afternic page.'
-                : 'Recommended: native 301 - the DNS zone stays intact (PurelyMail catch-all + the 5 marketplaces TXT). The Afternic NS (15% commission) remain available if you prefer the Afternic page.';
+                ? 'Recommended: Spaceship live page served on the domain (Spaceship registrar). The Afternic NS (15% Basic / 20% Boost commission) remain available if you prefer the Afternic page.'
+                : 'Recommended: native 301 - the DNS zone stays intact (PurelyMail catch-all + the 5 marketplaces TXT). The Afternic NS (15% Basic / 20% Boost commission) remain available if you prefer the Afternic page.';
         }
         document.getElementById('add-strategy-rec').textContent = rec;
         _addStep(2);
@@ -3749,7 +3965,7 @@
                 mh += '<code style="word-break:break-all; font-size:11px;">' + escapeHtml(m.target_ns.join(' / ')) + '</code><br>';
                 mh += '<button type="button" class="dh-btn dh-btn-outline" style="margin:6px 0 12px; padding:3px 10px; font-size:11px;" data-copy-value="' + escapeHtml(m.target_ns.join(' / ')) + '" onclick="_addCopyValue(this.getAttribute(\'data-copy-value\'))">Copy the NS</button><br>';
             } else if (m.ns_afternic) {
-                mh += 'Option B - Afternic nameservers (15% commission):<br>';
+                mh += 'Option B - Afternic nameservers (15% Basic / 20% Boost commission):<br>';
                 mh += '<code style="font-size:11px;">' + escapeHtml(m.ns_afternic.join(' / ')) + '</code> ';
                 mh += '<button type="button" class="dh-btn dh-btn-outline" style="margin:6px 0 8px; padding:3px 10px; font-size:11px;" data-copy-value="' + escapeHtml(m.ns_afternic.join(' / ')) + '" onclick="_addCopyValue(this.getAttribute(\'data-copy-value\'))">Copy</button><br>';
                 mh += 'Option C - Sedo parking nameservers:<br>';

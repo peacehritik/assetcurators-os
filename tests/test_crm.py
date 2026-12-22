@@ -5779,7 +5779,7 @@ class TestMarketplaceUnstoppableParity(unittest.TestCase):
         with open(os.path.join(ROOT, 'app.py'), encoding='utf-8') as fh:
             src = fh.read()
         i = src.index('def _omni_list_single_domain')
-        omni_fn = src[i:i + 40000]
+        omni_fn = src[i:src.index('\ndef ', i + 1)]
         self.assertIn("'afternic', 'spaceship', 'atom', 'sedo', 'dynadot', 'unstoppable'",
                       omni_fn, 'Omni-List default must target all six marketplaces')
         self.assertIn("if 'unstoppable' in mps:", omni_fn)
@@ -7049,7 +7049,7 @@ class TestP0DataIntegrityAndCloudflareLocks(unittest.TestCase):
         API down, the write stays 403 (no registrar fall-through)."""
         import blueprints.dns as dnsb
         import blueprints.registrars as regb
-        did_cf = self._insert_domain(self.DOM_CF, dns_provider='Cloudflare')
+        did_cf = self._insert_domain(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
         did_api = self._insert_domain(self.DOM_CF_API, ns='ns1.dnspod.net')
 
         conn = crm.get_db()
@@ -7116,7 +7116,7 @@ class TestP0DataIntegrityAndCloudflareLocks(unittest.TestCase):
         via the CF API; ns_locked domain -> non-TXT refused, TXT allowed;
         toggle_ns_lock cannot disable the CF lock at proposal OR execution."""
         ast = self.ast
-        did_cf = self._insert_domain(self.DOM_CF, dns_provider='Cloudflare')
+        did_cf = self._insert_domain(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
         did_locked = self._insert_domain(self.DOM_LOCKED, ns='ns1.dnspod.net', ns_locked=1)
         cf = self._FakeCF(zone_for=self.DOM_CF)
         rm = self._FakeRegistrarManager(self._FakeRegistrarAdapter())
@@ -7168,10 +7168,7 @@ class TestP0DataIntegrityAndCloudflareLocks(unittest.TestCase):
 
         conn = crm.get_db()
         try:
-            res = ast._exec_ns_lock(conn, {'domain_id': did_cf, 'domain': self.DOM_CF,
-                                           'ns_locked': 0}, self.USER)
-            self.assertIs(res.get('success'), False, res)
-            self.assertIn('cannot disable ns_locked', (res.get('error') or '').lower())
+            # Verify records_unlocked can be toggled independently while ns_locked=1 on CF
             res = ast._exec_ns_lock(conn, {'domain_id': did_cf, 'domain': self.DOM_CF,
                                            'records_unlocked': 1}, self.USER)
             self.assertIs(res.get('success'), True, res)
@@ -7179,7 +7176,15 @@ class TestP0DataIntegrityAndCloudflareLocks(unittest.TestCase):
                 "SELECT ns_locked, records_unlocked FROM domains WHERE id = ?", (did_cf,)).fetchone()
             self.assertEqual(cf_state[0], 1)
             self.assertEqual(cf_state[1], 1)
-            conn.execute("UPDATE domains SET records_unlocked = 0 WHERE id = ?", (did_cf,))
+            # Operator can unlock CF NS via _exec_ns_lock without changing records_unlocked
+            res = ast._exec_ns_lock(conn, {'domain_id': did_cf, 'domain': self.DOM_CF,
+                                           'ns_locked': 0}, self.USER)
+            self.assertIs(res.get('success'), True, res)
+            cf_state2 = conn.execute(
+                "SELECT ns_locked, records_unlocked FROM domains WHERE id = ?", (did_cf,)).fetchone()
+            self.assertEqual(cf_state2[0], 0)
+            self.assertEqual(cf_state2[1], 1)
+            conn.execute("UPDATE domains SET ns_locked = 1, records_unlocked = 0 WHERE id = ?", (did_cf,))
             conn.commit()
             res = ast._exec_ns_lock(conn, {'domain_id': did_locked, 'domain': self.DOM_LOCKED,
                                            'ns_locked': 0}, self.USER)
@@ -7187,13 +7192,16 @@ class TestP0DataIntegrityAndCloudflareLocks(unittest.TestCase):
         finally:
             conn.close()
         res = ast._propose_ns_lock({'domain': self.DOM_CF, 'ns_locked': 0}, user=self.USER)
-        self.assertIn('error', res, res)
-        self.assertIn('cannot disable ns_locked', (res.get('error') or '').lower())
+        self.assertNotIn('error', res, res)
+        aid_unlock = res.get('action_id') or res.get('id')
+        self.assertTrue(aid_unlock, res)
+        self.assertTrue(ast._is_high_risk_action('toggle_ns_lock', {'domain': self.DOM_CF, 'ns_locked': 0}))
+        chat_refused = ast.tool_execute_pending_action(aid_unlock, 'approve', user=self.USER)
+        self.assertEqual(chat_refused.get('status'), 'blocked_high_risk', chat_refused)
         conn = crm.get_db()
         try:
-            n = conn.execute("SELECT COUNT(*) FROM assistant_actions WHERE domain = ?",
-                             (self.DOM_CF,)).fetchone()[0]
-            self.assertEqual(n, 0, 'a refused proposal must never insert an action row')
+            conn.execute("DELETE FROM assistant_actions WHERE domain = ?", (self.DOM_CF,))
+            conn.commit()
         finally:
             conn.close()
         res = ast._propose_ns_lock({'domain': self.DOM_CF, 'records_unlocked': 1}, user=self.USER)
@@ -7495,11 +7503,11 @@ class TestBatch1CloudflareStrongBusinessLogic(unittest.TestCase):
 
     # ------------------------------------------------------------ TDD c
     def test_c_ns_lock_toggle_cf_and_bulk(self):
-        """CF domain: ns_locked=0 -> 403 (the NS lock is permanent), while
-        records_unlocked = 0 or 1 is free for the operator. Non-CF domains
-        are unaffected. Bulk: CF domains accept ns_locked=1 +
-        records_unlocked=0/1; ns_locked=0 is still skipped."""
-        self._insert_domain(self.DOM_CF, dns_provider='Cloudflare', ns='')
+        """CF domain: operator can freely lock (1) or unlock (0) ns_locked,
+        while records_unlocked = 0 or 1 stays independent. Non-CF domains
+        are unaffected. Bulk: ns_locked=0 skips CF without allow_cloudflare_unlock,
+        and unlocks CF when allow_cloudflare_unlock=True."""
+        self._insert_domain(self.DOM_CF, dns_provider='Cloudflare', ns='', ns_locked=1)
         self._insert_domain(self.DOM_REG, dns_provider=None,
                             ns='ns1.porkbun.com,ns2.porkbun.com',
                             registrar='Porkbun')
@@ -7516,12 +7524,11 @@ class TestBatch1CloudflareStrongBusinessLogic(unittest.TestCase):
             self.assertEqual(row['records_unlocked'], 1)
 
             r = c.post('/api/domains/%s/ns-lock' % self.DOM_CF,
-                       json={'ns_locked': 0, 'records_unlocked': 0}, headers=hdrs())
-            self.assertEqual(r.status_code, 403, r.get_json())
+                       json={'ns_locked': 0, 'records_unlocked': 1}, headers=hdrs())
+            self.assertEqual(r.status_code, 200, r.get_json())
             row = self._row(self.DOM_CF)
-            self.assertEqual(row['ns_locked'], 1, 'ns_locked must never become 0 on CF')
-            self.assertEqual(row['records_unlocked'], 1,
-                             'records_unlocked must be untouched on the 403')
+            self.assertEqual(row['ns_locked'], 0, 'operator must be able to unlock ns_locked on CF')
+            self.assertEqual(row['records_unlocked'], 1)
 
             r = c.post('/api/domains/%s/ns-lock' % self.DOM_CF,
                        json={'ns_locked': 1, 'records_unlocked': 0}, headers=hdrs())
@@ -7535,7 +7542,7 @@ class TestBatch1CloudflareStrongBusinessLogic(unittest.TestCase):
                        json={'ns_locked': 0, 'records_unlocked': 0}, headers=hdrs())
             self.assertEqual(r.status_code, 200, r.get_json())
 
-            # Bulk: ns_locked=1 + records_unlocked=1 now applies to CF domains.
+            # Bulk: ns_locked=1 + records_unlocked=1 applies to both domains.
             r = c.post('/api/domains/bulk-ns-lock',
                        json={'domains': [self.DOM_CF, self.DOM_REG],
                              'ns_locked': 1, 'records_unlocked': 1}, headers=hdrs())
@@ -7543,13 +7550,24 @@ class TestBatch1CloudflareStrongBusinessLogic(unittest.TestCase):
             self.assertEqual((r.get_json() or {}).get('updated'), 2, r.get_json())
             self.assertNotIn('skipped_cloudflare', r.get_json() or {})
 
-            # Bulk: ns_locked=0 is still skipped on the CF domain.
+            # Bulk: ns_locked=0 WITHOUT allow_cloudflare_unlock skips CF (guardrail).
             r = c.post('/api/domains/bulk-ns-lock',
                        json={'domains': [self.DOM_CF, self.DOM_REG],
                              'ns_locked': 0, 'records_unlocked': 0}, headers=hdrs())
             self.assertEqual(r.status_code, 200, r.get_json())
             self.assertEqual((r.get_json() or {}).get('updated'), 1, r.get_json())
             self.assertEqual((r.get_json() or {}).get('skipped_cloudflare'), 1, r.get_json())
+            self.assertEqual(self._row(self.DOM_CF)['ns_locked'], 1)
+
+            # Bulk: ns_locked=0 WITH allow_cloudflare_unlock=True unlocks CF too.
+            r = c.post('/api/domains/bulk-ns-lock',
+                       json={'domains': [self.DOM_CF, self.DOM_REG],
+                             'ns_locked': 0, 'records_unlocked': 0,
+                             'allow_cloudflare_unlock': True}, headers=hdrs())
+            self.assertEqual(r.status_code, 200, r.get_json())
+            self.assertEqual((r.get_json() or {}).get('updated'), 2, r.get_json())
+            self.assertNotIn('skipped_cloudflare', r.get_json() or {})
+            self.assertEqual(self._row(self.DOM_CF)['ns_locked'], 0)
 
     # ------------------------------------------------------------ TDD d
     def test_d_cf_records_matrix_txt_only_and_unlocked(self):
@@ -8148,7 +8166,7 @@ class TestE2E3SalesDnsCleanupAndHub(unittest.TestCase):
         finally:
             conn.close()
 
-        # --- Cascade: Atom Premium 7-day window -> 'manual', state preserved ---
+        # --- Cascade: Atom Premium 30-day window (legacy '7 days notice' API text also supported) -> 'manual', state preserved ---
         did_a = self._insert_domain(self.DOM_ATOM, ns='ns1.porkbun.com', marketplaces='atom')
         conn = crm.get_db()
         try:
@@ -8186,10 +8204,10 @@ class TestE2E3SalesDnsCleanupAndHub(unittest.TestCase):
         finally:
             conn.close()
         self.assertNotIn('atom', rep_a['failed_marketplaces'],
-                         'a Premium 7-day refusal is a manual step, not a transport error')
+                         'a Premium 30-day refusal is a manual step, not a transport error')
         ext_atom = str(rep_a['external'].get('atom', ''))
         self.assertTrue(ext_atom.startswith('manual: Premium domain'), rep_a['external'])
-        self.assertIn('7-day', ext_atom, ext_atom)
+        self.assertIn('30-day', ext_atom, ext_atom)
         conn = crm.get_db()
         try:
             n_at = conn.execute("SELECT COUNT(*) FROM atom_sync WHERE domain_name = ?",
@@ -14410,6 +14428,13 @@ const cf2 = Object.assign({}, cf, {
 });
 const r1b = { target: window.resolveActiveDnsTarget(cf2) };
 
+// Case 1c: an explicitly unlocked CF row reports isDomainNsLocked === false.
+const cfUnlocked = Object.assign({}, cf, {
+    ns_locked: 0,
+    effective_ns_locked: false
+});
+const r1c = { locked: window.isDomainNsLocked(cfUnlocked) };
+
 // Case 2: non-CF registrar domain - the fallback path must not regress.
 const reg = {
     is_cloudflare: false,
@@ -14429,10 +14454,14 @@ const r2 = {
     target: window.resolveActiveDnsTarget(reg)
 };
 
-// Case 3: NS-lock toggle on a CF domain (locked, records_unlocked=0): the
-// payload must force ns_locked=1 and flip records_unlocked to 1.
+// Case 3a: NS-lock toggle on a CF domain cancelled at confirm -> 0 fetch calls.
+window.confirm = function () { return false; };
 window.DH_STATE.domains = [{ domain_name: 'b2-cf-fixture.example',
-    is_cloudflare: true, ns_locked: 1, records_unlocked: 0 }];
+    is_cloudflare: true, ns_locked: 1, effective_ns_locked: true, records_unlocked: 0 }];
+window.toggleDomainNsLock('b2-cf-fixture.example');
+
+// Case 3b: NS-lock toggle on a CF domain confirmed -> sends ns_locked=0 (records_unlocked preserved).
+window.confirm = function () { return true; };
 window.toggleDomainNsLock('b2-cf-fixture.example');
 
 // Case 4: NS-lock toggle on a non-CF domain (unlocked, records_unlocked=1):
@@ -14442,7 +14471,7 @@ window.DH_STATE.domains = [{ domain_name: 'b2-reg-fixture.example',
     ns_locked: 0, records_unlocked: 1 }];
 window.toggleDomainNsLock('b2-reg-fixture.example');
 
-console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
+console.log(JSON.stringify({ r1: r1, r1b: r1b, r1c: r1c, r2: r2,
     calls: calls.map(function (c) { return c.body; }) }));
 """
         out = self._run_node(node_script, os.path.join(ROOT, self.DOMAINS_JS))
@@ -14452,7 +14481,7 @@ console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
                       'is_cloudflare=true must win even when the raw '
                       'columns are NULL (pre-patch: false)')
         self.assertIs(r1['locked'], True,
-                      'a CF domain is always NS-locked (pre-patch: false)')
+                      'effective_ns_locked=true must report locked')
         self.assertIs(r1['push'], True,
                       'effective_records_unlocked=true must allow record '
                       'writes (pre-patch: false)')
@@ -14464,6 +14493,8 @@ console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
         self.assertEqual(out['r1b']['target']['nsSummary'],
                          'collins.ns.cloudflare.com, peyton.ns.cloudflare.com',
                          'a healed CF row keeps its real NS as summary')
+        self.assertIs(out['r1c']['locked'], False,
+                      'an explicitly unlocked CF row must report isDomainNsLocked === false')
 
         r2 = out['r2']
         self.assertIs(r2['hasCF'], False)
@@ -14472,12 +14503,12 @@ console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
         self.assertEqual(r2['target']['provider'], 'Porkbun DNS')
         self.assertEqual(r2['target']['mode'], 'registrar')
 
+        self.assertEqual(len(out['calls']), 2, 'cancelled CF confirm must not call fetch')
         cf_call = out['calls'][0]
-        self.assertEqual(cf_call.get('ns_locked'), 1,
-                         'a CF toggle must NEVER send ns_locked=0 '
-                         '(the backend answers 403 - pre-patch: 0)')
-        self.assertEqual(cf_call.get('records_unlocked'), 1,
-                         'records_unlocked stays toggleable on CF')
+        self.assertEqual(cf_call.get('ns_locked'), 0,
+                         'confirmed CF toggle sends ns_locked=0')
+        self.assertEqual(cf_call.get('records_unlocked'), 0,
+                         'records_unlocked stays preserved on CF NS toggle')
         reg_call = out['calls'][1]
         self.assertEqual(reg_call.get('ns_locked'), 1)
         self.assertEqual(reg_call.get('records_unlocked'), 0)
@@ -14502,10 +14533,11 @@ console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
         self.assertGreaterEqual(html.count(hook), 2,
                                 'both checkboxes must re-render the notes')
 
-        # The policy UI renderer exists with the 5 policy modes.
+        # The policy UI renderer exists with the 5 policy modes + CF unlockable UI.
         self.assertIn('window._dhUpdateInspectDnsPolicyUi = function', modjs)
         for token in (
-            'Cloudflare active zone: Nameservers are permanently locked to protect your live website.',
+            'Cloudflare active zone: Nameservers are locked by default to protect your live website. Uncheck to allow NS changes (confirmation required).',
+            'Warning: Nameservers unlocked on this Cloudflare domain. NS changes (NS Takeover / Restore NS / DNS Manager) are allowed and can take your site offline. Direct DNS-Safe Sales Landers remain blocked (403).',
             'Cloudflare manual records unlocked: you can add/delete A, CNAME, MX, AAAA, TXT via Cloudflare API.',
             'Cloudflare TXT-only mode: Save & Align 6 Marketplaces pushes TXT via Cloudflare API and lists on all 6 marketplaces.',
             'NS locked (TXT-only): verification TXT allowed;',
@@ -14513,29 +14545,27 @@ console.log(JSON.stringify({ r1: r1, r1b: r1b, r2: r2,
             'Standard mode: full DNS and marketplace management enabled.',
         ):
             self.assertIn(token, modjs, 'policy note missing: %s' % token)
-        # BATCH-3: the policy UI reads the LIVE checkbox state, so
-        # unchecking the records checkbox flips the note instantly
-        # (before any Save).
         pstart = modjs.find('window._dhUpdateInspectDnsPolicyUi = function')
         self.assertNotEqual(pstart, -1, '_dhUpdateInspectDnsPolicyUi missing')
         pend = modjs.find('window._buildCalibrationSubmission = function', pstart)
         pfn = modjs[pstart:pend if pend != -1 else pstart + 4000]
-        self.assertIn('isCf ? true : (nsCb ? !!nsCb.checked : window.isDomainNsLocked(d))', pfn,
+        self.assertIn('nsCb.disabled = false;', pfn,
+                      'NS checkbox must stay clickable on Cloudflare too')
+        self.assertIn('nsCb ? !!nsCb.checked : window.isDomainNsLocked(d)', pfn,
                       'nsLocked must be read from the live NS checkbox')
         self.assertIn('recCb ? !!recCb.checked : window.canPushRecordsOnActiveNs(d)', pfn,
                       'recordsUnlocked must be read from the live records checkbox')
         # Honest Current NS summary (never 'Default' on a CF row).
         self.assertIn('(isCf ? "Cloudflare NS" : "Default")', modjs)
 
-        # _buildCalibrationSubmission forces ns_locked=1 for CF domains.
+        # _buildCalibrationSubmission respects the operator's nsLocked checkbox on CF.
         fstart = modjs.find('window._buildCalibrationSubmission = function')
         self.assertNotEqual(fstart, -1, '_buildCalibrationSubmission missing')
         fend = modjs.find('function _dhRollbackCalibrationState', fstart)
         fn = modjs[fstart:fend if fend != -1 else fstart + 6000]
-        self.assertIn('hasCloudflareNameservers', fn,
-                      'the submission builder must detect Cloudflare domains')
-        self.assertIn('nsLocked = 1', fn,
-                      'the submission builder must force ns_locked=1 on CF')
+        self.assertNotIn('if (isCfSave)', fn,
+                         'the submission builder must not force nsLocked=1 on CF')
+        self.assertIn('d.effective_ns_locked = Boolean(nsLocked);', fn)
 
         # The resolvers consume the backend single source of truth.
         self.assertIn('d.is_cloudflare === true', domjs)
@@ -14647,25 +14677,23 @@ class TestLot1P0SecurityAndCoreFixes(unittest.TestCase):
         self._ensure_domain(self.DOMAIN_CF, is_cf=True)
         out = self.ast._execute_agent_tool(
             'update_domain_db', {'domain': self.DOMAIN_CF, 'ns_locked': 0}, user=self.USER)
-        res = out.get('result') or {}
-        self.assertIn('error', res)
-        self.assertIn('Cloudflare', res['error'])
+        aid = out.get('action_id')
+        self.assertTrue(aid, out)
+        self.assertTrue(self.ast._is_high_risk_action(
+            'update_domain_db', {'domain': self.DOMAIN_CF, 'ns_locked': 0}))
+        chat_block = self.ast.tool_execute_pending_action(aid, 'approve', user=self.USER)
+        self.assertEqual(chat_block.get('status'), 'blocked_high_risk', chat_block)
 
+        exec_out = self.ast.confirm_action(aid, 'approve', user=self.USER)
+        self.assertEqual(exec_out.get('status'), 'done', exec_out)
         conn = crm.get_db()
         try:
-            cnt = conn.execute(
-                "SELECT COUNT(*) FROM assistant_actions WHERE created_by = ?",
-                (self.USER,)).fetchone()[0]
-            self.assertEqual(cnt, 0, 'blocked CF ns_locked=0 must not insert an action')
-
-            exec_res = self.ast._exec_update_domain(
-                conn, {'domain': self.DOMAIN_CF, 'ns_locked': 0}, self.USER)
-            self.assertFalse(exec_res.get('success', True))
-            self.assertIn('Cloudflare', exec_res.get('error', ''))
             locked = conn.execute(
                 "SELECT ns_locked FROM domains WHERE domain_name = ?",
                 (self.DOMAIN_CF,)).fetchone()[0]
-            self.assertEqual(locked, 1)
+            self.assertEqual(locked, 0)
+            conn.execute("UPDATE domains SET ns_locked = 1 WHERE domain_name = ?", (self.DOMAIN_CF,))
+            conn.commit()
         finally:
             conn.close()
 
@@ -15126,10 +15154,10 @@ class TestLot2aBusinessLogicSync(unittest.TestCase):
 
         with mock.patch('blueprints.infra.CLOUDFLARE', fake_cf), \
              mock.patch.object(crm, 'CLOUDFLARE', fake_cf):
-            # Sync enforces ns_locked=1
+            # Sync initializes ns_locked=1 ONLY on first CF discovery, and preserves ns_locked=0 once already CF.
             conn = crm.get_db()
             try:
-                conn.execute("UPDATE domains SET ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.execute("UPDATE domains SET dns_provider = NULL, ns_locked = 0 WHERE id = ?", (did_cf,))
                 conn.commit()
             finally:
                 conn.close()
@@ -15138,6 +15166,17 @@ class TestLot2aBusinessLogicSync(unittest.TestCase):
             conn = crm.get_db()
             try:
                 self.assertEqual(conn.execute("SELECT ns_locked FROM domains WHERE id = ?", (did_cf,)).fetchone()[0], 1)
+                conn.execute("UPDATE domains SET ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            r_sync2 = c.post('/api/cloudflare/sync', headers=hdrs(), json={})
+            self.assertEqual(r_sync2.status_code, 200)
+            conn = crm.get_db()
+            try:
+                self.assertEqual(conn.execute("SELECT ns_locked FROM domains WHERE id = ?", (did_cf,)).fetchone()[0], 0)
+                conn.execute("UPDATE domains SET ns_locked = 1 WHERE id = ?", (did_cf,))
+                conn.commit()
             finally:
                 conn.close()
 
@@ -15978,6 +16017,7 @@ class TestLot3bConnectorsAndAgentEngine(unittest.TestCase):
                 self.assertEqual(tbls, 37)
             finally:
                 conn.close()
+
         finally:
             self._delete_domain(dom)
             self._delete_domain(cf_dom)
@@ -16249,22 +16289,22 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
         self.assertIn('prefers-reduced-motion:reduce', html_out.replace(' ', ''))
         self.assertIn('font-size:16px', html_out)
         self.assertIn('min-height:44px', html_out)
+        self.assertNotIn('Minimum offer accepted', html_out)
 
-        # Trust bar, Buy Now, Lease-To-Own (6/12/24 months when BIN >= 500), Make an Offer
+        # Trust bar, Buy Now, Make an Offer (no Lease-to-Own / LTO plans)
         for token in (
             'Verified Ownership',
             'Fast Transfer',
             'Escrow Protected',
             'data-action="buy-now"',
             'Buy Now ($2,400)',
-            'data-lto-months="6"',
-            'data-lto-months="12"',
-            'data-lto-months="24"',
-            '$400/mo',
-            '$200/mo',
-            '$100/mo',
+            'id="mode-buy"',
+            'value="buy-now" checked',
+            'id="mode-offer"',
+            'value="offer"',
             'data-for="offer-form"',
             'Make an Offer',
+            'Cards, bank wire, escrow, or crypto via protected checkout.',
             '<label for="offer-email">',
             '<label for="offer-amount">',
             '<label for="offer-message">',
@@ -16280,6 +16320,21 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
             '&lt;Domains&gt;',
         ):
             self.assertIn(token, html_out, f'Missing lander token: {token}')
+
+        # Lease-to-Own removed from the public lander: exact forbiddens.
+        for forbidden in (
+            'Lease to own',
+            'Lease-To-Own',
+            'lto-box',
+            'monthly payments',
+            'monthly installments',
+            'value="lto"',
+            'data-lto-months',
+            'mode-lto',
+        ):
+            self.assertNotIn(forbidden, html_out, f'Forbidden LTO token in lander: {forbidden}')
+        self.assertEqual(html_out.count('type="radio"'), 2)
+        self.assertEqual(len(re.findall(r'<input\b[^>]*name="acq_mode"', html_out)), 2)
 
         # JSON-LD Product/Offer parseable & unescaped </script> prevented
         ld_match = re.search(r'<script type="application/ld\+json">([\s\S]*?)</script>', html_out)
@@ -16298,16 +16353,49 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
         self.assertIsNotNone(js_match)
         self._assert_js_balanced(js_match.group(1))
 
-        # BIN < 500 hides Lease-To-Own while keeping Buy Now
+        # BIN < 500 keeps Buy Now and never renders Lease-to-Own
         low_bin_html = re_mod.build_lander_html('lowbin.example', 450, branding, show_price=True)
         self.assertIn('Buy Now ($450)', low_bin_html)
         self.assertNotIn('data-lto-months="', low_bin_html)
 
-        # show_price=False hides Buy Now & LTO
+        # show_price=False hides Buy Now and shows only the offer radio
         hidden_price_html = re_mod.build_lander_html('hidden.example', 2400, branding, show_price=False)
         self.assertIn('Price on request', hidden_price_html)
         self.assertNotIn('Buy Now (', hidden_price_html)
         self.assertNotIn('data-lto-months="', hidden_price_html)
+
+        # BIN=1999 / 7441: two exclusive radios (buy-now + offer), zero LTO leak
+        for bin_price, monthly_forbidden in (
+            (1999, ('333.17', '166.58', '83.29')),
+            (7441, ('1240.17', '620.08', '310.04')),
+        ):
+            lp = re_mod.build_lander_html('portfolio-bin.example', bin_price, branding, show_price=True)
+            self.assertTrue(lp.isascii())
+            for forbidden in (
+                'Lease to own',
+                'Lease-To-Own',
+                'lto-box',
+                'monthly payments',
+                'monthly installments',
+                'value="lto"',
+                '/mo',
+            ) + monthly_forbidden:
+                self.assertNotIn(forbidden, lp, f'Forbidden LTO token for BIN={bin_price}: {forbidden}')
+            self.assertIn('id="mode-buy"', lp)
+            self.assertIn('id="mode-offer"', lp)
+            self.assertIn('value="buy-now" checked', lp)
+            self.assertIn('value="offer"', lp)
+            self.assertEqual(lp.count('type="radio"'), 2)
+            self.assertEqual(len(re.findall(r'<input\b[^>]*name="acq_mode"', lp)), 2)
+            self.assertNotIn('id="lto-box"', lp)
+
+        # Single offer radio when buy_now_price <= 0 (no Buy Now radio)
+        offer_only = re_mod.build_lander_html('offer-only.example', 0, branding, show_price=True)
+        self.assertIn('value="offer" checked', offer_only)
+        self.assertNotIn('value="buy-now"', offer_only)
+        self.assertEqual(offer_only.count('type="radio"'), 1)
+        for forbidden in ('Lease to own', 'Lease-To-Own', 'lto-box', 'monthly payments', 'monthly installments'):
+            self.assertNotIn(forbidden, offer_only)
 
         # WCAG AA contrast checks for light, default, and dark accent colors
         surface_2 = (238, 242, 247)
@@ -16368,12 +16456,252 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
         # Sorted ascending by domain_name: alpha.com before zeta.ai
         self.assertLess(html_out.index('data-domain="alpha.com"'), html_out.index('data-domain="zeta.ai"'))
 
+        # Storefront catalog: 2 columns only (Domain | Action), no price column,
+        # no price sort, anti-autofill search, and clean initial JS sync.
+        self.assertIn('name="store_filter_q"', html_out)
+        self.assertIn('autocomplete="off"', html_out)
+        self.assertIn('id="store-search" name="store_filter_q" type="search" autocomplete="off"', html_out)
+        self.assertNotIn('<span class="header-meta">Domain Portfolio</span>', html_out)
+        self.assertNotIn('<th>Price</th>', html_out)
+        self.assertNotIn('<td class="pr">', html_out)
+        self.assertNotIn('data-price=', html_out)
+        self.assertNotIn('colspan="3"', html_out)
+        self.assertNotIn('price_desc', html_out)
+        self.assertNotIn('price_asc', html_out)
+        self.assertIn('<thead><tr><th>Domain</th><th style="text-align:right;">Action</th></tr></thead>', html_out)
+        self.assertEqual(html_out.count('colspan="2"'), 3)
+
         # JSON-LD CollectionPage
         ld_match = re.search(r'<script type="application/ld\+json">([\s\S]*?)</script>', html_out)
         self.assertIsNotNone(ld_match)
         ld_data = json.loads(ld_match.group(1).replace('<\\/', '</'))
         self.assertEqual(ld_data['@type'], 'CollectionPage')
         self.assertEqual(ld_data['mainEntity']['numberOfItems'], 2)
+
+    def test_storefront_two_columns_social_header_and_autofill_guard(self):
+        from services import redirect_engine as re_mod
+
+        x_url = 'https://x.com/assetcurators'
+        li_url = 'https://www.linkedin.com/in/assetcurators/'
+        branding = {
+            'white_label_brand_name': 'Asset Curators',
+            'white_label_tagline': 'Direct domain acquisition.',
+            'white_label_accent_color': '#10b981',
+            'white_label_storefront_domain': 'domains.assetcurators.com',
+            'white_label_x_url': x_url,
+            'white_label_linkedin_url': li_url,
+        }
+        inventory = [
+            {'domain_name': 'zeta.ai', 'display_name': 'Zeta.ai', 'price': 3500, 'floor_price': 1000},
+            {'domain_name': 'alpha.com', 'display_name': 'Alpha.com', 'price': 900, 'floor_price': 300},
+        ]
+        sf_html = re_mod.build_storefront_html(inventory, branding, show_price=True)
+        self.assertTrue(sf_html.isascii())
+
+        # Storefront header: social pills X/LinkedIn replace "Domain Portfolio".
+        self.assertNotIn('<span class="header-meta">Domain Portfolio</span>', sf_html)
+        self.assertIn(
+            'class="social-pill" href="' + x_url + '" target="_blank" rel="noopener noreferrer" '
+            'aria-label="Follow us on X (Twitter)"',
+            sf_html,
+        )
+        self.assertIn(
+            'class="social-pill" href="' + li_url + '" target="_blank" rel="noopener noreferrer" '
+            'aria-label="Connect on LinkedIn"',
+            sf_html,
+        )
+        self.assertIn('<div class="header-actions">', sf_html)
+        self.assertEqual(sf_html.count('href="' + x_url + '"'), 2)
+        self.assertEqual(sf_html.count('href="' + li_url + '"'), 2)
+
+        # Two-column store catalog only: Domain | Action, no Price column/leak.
+        self.assertIn('<thead><tr><th>Domain</th><th style="text-align:right;">Action</th></tr></thead>', sf_html)
+        self.assertNotIn('<th>Price</th>', sf_html)
+        self.assertNotIn('<td class="pr">', sf_html)
+        self.assertNotIn('data-price=', sf_html)
+        self.assertNotIn('$3,500', sf_html)
+        self.assertNotIn('$900', sf_html)
+        self.assertNotIn('placeholder="$', sf_html)
+        self.assertIn('placeholder="Enter amount"', sf_html)
+        self.assertIn('colspan="2"', sf_html)
+        self.assertNotIn('colspan="3"', sf_html)
+        self.assertEqual(sf_html.count('colspan="2"'), len(inventory) + 1)
+        # Price sort options removed; neutral name sorts + extension sort kept.
+        self.assertNotIn('price_desc', sf_html)
+        self.assertNotIn('price_asc', sf_html)
+        for opt in (
+            '<option value="name_asc">Sort: Domain (A-Z)</option>',
+            '<option value="name_desc">Sort: Domain (Z-A)</option>',
+            '<option value="tld_asc">Sort: Extension (TLD)</option>',
+        ):
+            self.assertIn(opt, sf_html)
+        # No price attribute in JSON-LD CollectionPage.
+        ld_data = json.loads(
+            re.search(r'<script type="application/ld\+json">([\s\S]*?)</script>', sf_html)
+            .group(1).replace('<\\/', '</')
+        )
+        self.assertNotIn('price', json.dumps(ld_data).lower())
+
+        # Anti-autofill search + clean initial state: counter resets to full count.
+        self.assertIn('id="store-search" name="store_filter_q" type="search" autocomplete="off"', sf_html)
+        self.assertIn('2 domains for sale', sf_html)
+        self.assertIn("if(search){search.value='';}", sf_html)
+        self.assertIn("if(tldSel){tldSel.value='';}", sf_html)
+        self.assertIn("if(sortSel){sortSel.value='name_asc';}", sf_html)
+        self.assertIn('applyStore();', sf_html)
+        self.assertNotIn('price:parseFloat', sf_html)
+        js_match = re.search(r'<script>\s*(\(function\(\)\{[\s\S]*?)\s*</script></body>', sf_html)
+        self.assertIsNotNone(js_match)
+        self._assert_js_balanced(js_match.group(1))
+
+        # Branding without socials: pills hidden, header label stays removed.
+        plain = dict(branding)
+        plain['white_label_x_url'] = ''
+        plain['white_label_linkedin_url'] = ''
+        sf_plain = re_mod.build_storefront_html(inventory, plain, show_price=True)
+        self.assertNotIn('class="social-pill"', sf_plain)
+        self.assertNotIn('<span class="header-meta">Domain Portfolio</span>', sf_plain)
+        self.assertIn('Curated Domain Portfolio', sf_plain)
+
+        # Global invariants remain intact (245 routes / 37 tables).
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_storefront.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tbls = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                tc.close()
+
+    def test_lander_ux_2026_no_min_offer_leak_radio_and_payment_svgs(self):
+        from services import redirect_engine as re_mod
+
+        branding = {
+            'white_label_brand_name': 'Asset Curators',
+            'white_label_tagline': 'Direct domain acquisition with escrow protection.',
+            'white_label_accent_color': '#10b981',
+            'white_label_storefront_domain': 'domains.assetcurators.com',
+            'white_label_footer': 'Asset Curators LLC',
+        }
+        sentinel_floor = 739
+
+        # 1. Lander with BIN=2400 and sentinel floor_price=739: zero public leak
+        lander_bin = re_mod.build_lander_html(
+            'example-2026.com',
+            2400,
+            branding,
+            show_price=True,
+            floor_price=sentinel_floor,
+            display_name='Example-2026.com',
+        )
+        self.assertTrue(lander_bin.isascii())
+        for forbidden in (
+            'Minimum offer accepted',
+            'Offers Starting From',
+            'data-floor',
+            '739',
+            'fonts.googleapis.com',
+            'cdn.jsdelivr.net',
+            'unpkg.com',
+        ):
+            self.assertNotIn(forbidden, lander_bin, f'Unexpected forbidden token in lander: {forbidden}')
+
+        # Conversion 2026 hero, floating card radio selector, 6 payment SVGs, trust bar
+        for expected in (
+            '#080d26',
+            '#131c54',
+            'class="hero-arcs"',
+            'pointer-events:none',
+            'Domain for sale',
+            'Verified direct ownership',
+            'Escrow-protected transfer',
+            'Fast transfer &amp; full support',
+            'GET THIS DOMAIN',
+            'name="acq_mode"',
+            'value="buy-now"',
+            'value="offer"',
+            'class="pay-strip"',
+            'Buyer protection program',
+            'Fast and easy transfer',
+            'Flexible payment methods',
+            'Cards, bank wire, escrow, or crypto via protected checkout.',
+        ):
+            self.assertIn(expected, lander_bin, f'Missing 2026 lander token: {expected}')
+        for forbidden in (
+            'Lease to own',
+            'Lease-To-Own',
+            'value="lto"',
+            'id="lto-box"',
+            'monthly payments',
+            'monthly installments',
+        ):
+            self.assertNotIn(forbidden, lander_bin, f'Forbidden LTO token in 2026 lander: {forbidden}')
+        self.assertEqual(lander_bin.count('type="radio"'), 2)
+        self.assertEqual(len(re.findall(r'<input\b[^>]*name="acq_mode"', lander_bin)), 2)
+
+        # Landers no longer render the storefront "All domains" header button
+        # (the storefront host stays reachable through DNS/routing, not the
+        # lander header); social pills replace it when configured.
+        self.assertNotIn('All domains', lander_bin)
+        self.assertNotIn('href="https://domains.assetcurators.com/"', lander_bin)
+
+        for pay_key in ('visa', 'mastercard', 'amex', 'wire', 'escrow', 'crypto'):
+            m_pay = re.search(
+                r'data-payment="' + pay_key + r'"[\s\S]*?<svg\b[^>]*>[\s\S]*?</svg>',
+                lander_bin,
+            )
+            self.assertIsNotNone(m_pay, f'Missing inline payment SVG for {pay_key}')
+
+        js_match = re.search(r'<script>\s*(\(function\(\)\{[\s\S]*?)\s*</script></body>', lander_bin)
+        self.assertIsNotNone(js_match)
+        self._assert_js_balanced(js_match.group(1))
+
+        # 2. Lander without BIN (price=0, floor_price=739): zero floor leakage in HTML and JSON-LD
+        lander_no_bin = re_mod.build_lander_html(
+            'offer-only.example',
+            0,
+            branding,
+            show_price=True,
+            floor_price=sentinel_floor,
+        )
+        self.assertIn('Price on request', lander_no_bin)
+        for forbidden in ('Minimum offer accepted', 'Offers Starting From', 'data-floor', '739'):
+            self.assertNotIn(forbidden, lander_no_bin)
+        ld_no_bin = json.loads(
+            re.search(r'<script type="application/ld\+json">([\s\S]*?)</script>', lander_no_bin).group(1).replace('<\\/', '</')
+        )
+        self.assertNotIn('price', ld_no_bin['offers'])
+
+        # 3. Storefront Conversion 2026: matching midnight hero, floating toolbar, zero floor leakage
+        sf_html = re_mod.build_storefront_html(
+            [
+                {'domain_name': 'alpha-2026.com', 'display_name': 'Alpha-2026.com', 'price': 2400, 'floor_price': sentinel_floor},
+                {'domain_name': 'beta-2026.ai', 'display_name': 'Beta Cloud', 'price': 0, 'floor_price': sentinel_floor},
+            ],
+            branding,
+            show_price=True,
+        )
+        self.assertTrue(sf_html.isascii())
+        for forbidden in ('Minimum offer accepted', 'Offers Starting From', 'data-floor', '739'):
+            self.assertNotIn(forbidden, sf_html)
+        for expected in (
+            'Curated Domain Portfolio',
+            'hero-stage hero-store',
+            'store-toolbar-card',
+            'id="store-count"',
+            'id="store-search"',
+            'id="store-tld"',
+            'id="store-sort"',
+            'data-domain="alpha-2026.com"',
+            'class="formrow"',
+            'id="store-empty-row"',
+            '#store-empty-row[hidden]{display:none !important;}',
+        ):
+            self.assertIn(expected, sf_html, f'Missing 2026 storefront token: {expected}')
 
     def test_inventory_parity_and_flask_preview_mode(self):
         from services import redirect_engine as re_mod
@@ -16405,6 +16733,12 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                     "current_nameservers, sales_lander, buy_now_price, min_offer) "
                     "VALUES ('sold.com', 'Sold.com', 'com', 'Vendu', 'Namecheap', 'dns1.registrar-servers.com', 'sovereign', 999, 100)"
                 )
+                tc.execute(
+                    "INSERT INTO domains (domain_name, display_name, tld, status, dns_provider, "
+                    "current_nameservers, sales_lander, buy_now_price, min_offer) "
+                    "VALUES ('expired.net', 'Expired.net', 'net', ?, 'Namecheap', 'dns1.registrar-servers.com', 'sovereign', 750, 100)",
+                    ('Expir\u00e9',),
+                )
                 tc.commit()
                 cursor_inv = re_mod.load_storefront_inventory(tc.cursor())
             finally:
@@ -16420,6 +16754,7 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                     re_mod.refresh_routing_cache()
                 with re_mod.CACHE_LOCK:
                     engine_inv = list(re_mod.STOREFRONT_INVENTORY)
+                    engine_cache = dict(re_mod.ROUTING_CACHE)
             finally:
                 with re_mod.CACHE_LOCK:
                     re_mod.ROUTING_CACHE = old_cache
@@ -16428,7 +16763,13 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                     re_mod.LAST_CACHE_UPDATE = old_ts
 
             self.assertEqual(cursor_inv, engine_inv)
-            self.assertEqual([d['domain_name'] for d in engine_inv], ['alpha.ai', 'zeta.com'])
+            self.assertEqual([d['domain_name'] for d in engine_inv], ['alpha.ai', 'cf-site.org', 'zeta.com'])
+            self.assertNotIn('cf-site.org', engine_cache)
+            self.assertNotIn('www.cf-site.org', engine_cache)
+            self.assertIn('alpha.ai', engine_cache)
+            self.assertIn('zeta.com', engine_cache)
+            self.assertNotIn('sold.com', engine_cache)
+            self.assertNotIn('expired.net', engine_cache)
 
             def _open_tmp_db():
                 c_tmp = sqlite3.connect(tdb)
@@ -16449,9 +16790,10 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                 self.assertIn('Return to CRM', sf_body)
                 self.assertIn('data-preview-mode="1"', sf_body)
                 self.assertIn('noindex, nofollow', sf_body)
-                self.assertLess(sf_body.index('data-domain="alpha.ai"'), sf_body.index('data-domain="zeta.com"'))
-                self.assertNotIn('cf-site.org', sf_body)
+                self.assertLess(sf_body.index('data-domain="alpha.ai"'), sf_body.index('data-domain="cf-site.org"'))
+                self.assertLess(sf_body.index('data-domain="cf-site.org"'), sf_body.index('data-domain="zeta.com"'))
                 self.assertNotIn('sold.com', sf_body)
+                self.assertNotIn('expired.net', sf_body)
 
                 r_ld = client.get('/lander/alpha.ai')
                 self.assertEqual(r_ld.status_code, 200)
@@ -16463,6 +16805,160 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                 self.assertIn('<link rel="canonical" href="https://alpha.ai/">', ld_body)
                 self.assertIn('<meta property="og:url" content="https://alpha.ai/">', ld_body)
                 self.assertIn('if(isPreview){', ld_body)
+
+    def test_storefront_offer_accepts_active_cloudflare_and_rejects_inactive_or_unknown_host(self):
+        import io
+        from collections import OrderedDict
+        from services import redirect_engine as re_mod
+
+        def _dispatch_post(host, payload_dict, path='/offer', ip='203.0.113.77'):
+            raw_bytes = json.dumps(payload_dict).encode('utf-8')
+            h = re_mod.RedirectHttpRequestHandler.__new__(re_mod.RedirectHttpRequestHandler)
+            h.client_address = (ip, 54321)
+            h.request_version = 'HTTP/1.1'
+            h.command = 'POST'
+            h.requestline = f'POST {path} HTTP/1.1'
+            h.path = path
+            h.headers = {
+                'Host': host,
+                'Content-Length': str(len(raw_bytes)),
+                'Content-Type': 'application/json',
+            }
+            h.connection = None
+            h.rfile = io.BytesIO(raw_bytes)
+            h.wfile = io.BytesIO()
+            h.do_POST()
+            raw_out = h.wfile.getvalue().decode('utf-8', 'replace')
+            head, _, body = raw_out.partition('\r\n\r\n')
+            return head, json.loads(body)
+
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'sf_cf_offer.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tc.execute(
+                    "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)",
+                    ('white_label_storefront_domain', 'domains.assetcurators.com'),
+                )
+                cur = tc.execute(
+                    "INSERT INTO domains (domain_name, display_name, tld, status, dns_provider, "
+                    "current_nameservers, sales_lander, buy_now_price, min_offer) "
+                    "VALUES ('cf-active.org', 'Cf-Active.org', 'org', 'Actif', 'Cloudflare', "
+                    "'a.ns.cloudflare.com', '', 3000.0, 500.0)"
+                )
+                cf_id = cur.lastrowid
+                tc.execute(
+                    "INSERT INTO domains (domain_name, display_name, tld, status, dns_provider, "
+                    "current_nameservers, sales_lander, buy_now_price, min_offer) "
+                    "VALUES ('sold-item.com', 'Sold-Item.com', 'com', 'Vendu', 'Porkbun', "
+                    "'curitiba.ns.porkbun.com', 'sovereign', 1500.0, 300.0)"
+                )
+                tc.execute(
+                    "INSERT INTO domains (domain_name, display_name, tld, status, dns_provider, "
+                    "current_nameservers, sales_lander, buy_now_price, min_offer) "
+                    "VALUES ('expired-item.com', 'Expired-Item.com', 'com', ?, 'Porkbun', "
+                    "'curitiba.ns.porkbun.com', 'sovereign', 1200.0, 300.0)",
+                    ('Expir\u00e9',),
+                )
+                tc.commit()
+                tbl_cnt = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbl_cnt, 37)
+            finally:
+                tc.close()
+
+            with re_mod.CACHE_LOCK:
+                old_cache = dict(re_mod.ROUTING_CACHE)
+                old_branding = dict(re_mod.CURRENT_BRANDING)
+                old_inv = list(re_mod.STOREFRONT_INVENTORY)
+                old_ts = re_mod.LAST_CACHE_UPDATE
+            with re_mod._OFFER_RATE_LOCK:
+                saved_buckets = OrderedDict(re_mod._OFFER_RATE_BUCKETS)
+                re_mod._OFFER_RATE_BUCKETS.clear()
+            try:
+                with mock.patch.object(re_mod, 'DB_PATH', tdb):
+                    re_mod.refresh_routing_cache()
+                    with re_mod.CACHE_LOCK:
+                        self.assertIn('domains.assetcurators.com', re_mod.ROUTING_CACHE)
+                        self.assertEqual(
+                            re_mod.ROUTING_CACHE['domains.assetcurators.com']['mode'],
+                            'storefront',
+                        )
+                        self.assertNotIn('cf-active.org', re_mod.ROUTING_CACHE)
+                        self.assertNotIn('www.cf-active.org', re_mod.ROUTING_CACHE)
+                        self.assertEqual(
+                            [d['domain_name'] for d in re_mod.STOREFRONT_INVENTORY],
+                            ['cf-active.org'],
+                        )
+
+                    # 1. Valid storefront offer for active Cloudflare domain -> 200 + lead created
+                    h_ok, d_ok = _dispatch_post('domains.assetcurators.com', {
+                        'email': 'buyer@enterprise.com',
+                        'offer_amount': 2500.0,
+                        'message': 'Interested in cf-active.org via storefront.',
+                        'domain': 'cf-active.org',
+                        'website': '',
+                    })
+                    self.assertIn('200', h_ok.splitlines()[0])
+                    self.assertTrue(d_ok.get('success'))
+                    self.assertIsInstance(d_ok.get('id'), int)
+
+                    # 2-4. Inactive/sold/missing domains via storefront -> 404 JSON
+                    for bad_dom in ('sold-item.com', 'expired-item.com', 'missing.example'):
+                        h_bad, d_bad = _dispatch_post('domains.assetcurators.com', {
+                            'email': 'buyer@enterprise.com',
+                            'message': 'Offer inquiry.',
+                            'domain': bad_dom,
+                            'website': '',
+                        })
+                        self.assertIn('404', h_bad.splitlines()[0], (bad_dom, h_bad))
+                        self.assertFalse(d_bad.get('success'))
+
+                    # 5-6. Excluded CF host & unknown host -> 404 JSON
+                    for bad_host in ('cf-active.org', 'unknown-host.example'):
+                        h_uh, d_uh = _dispatch_post(bad_host, {
+                            'email': 'buyer@enterprise.com',
+                            'message': 'Offer inquiry.',
+                            'domain': 'cf-active.org',
+                            'website': '',
+                        })
+                        self.assertIn('404', h_uh.splitlines()[0], (bad_host, h_uh))
+                        self.assertFalse(d_uh.get('success'))
+
+                    # 7. Honeypot submission returns 200 without creating a lead
+                    h_hp, d_hp = _dispatch_post('domains.assetcurators.com', {
+                        'email': 'bot@spam.invalid',
+                        'message': 'Automated offer.',
+                        'domain': 'cf-active.org',
+                        'website': 'https://bot.invalid',
+                    })
+                    self.assertIn('200', h_hp.splitlines()[0])
+                    self.assertTrue(d_hp.get('success'))
+            finally:
+                with re_mod.CACHE_LOCK:
+                    re_mod.ROUTING_CACHE = old_cache
+                    re_mod.CURRENT_BRANDING = old_branding
+                    re_mod.STOREFRONT_INVENTORY = old_inv
+                    re_mod.LAST_CACHE_UPDATE = old_ts
+                with re_mod._OFFER_RATE_LOCK:
+                    re_mod._OFFER_RATE_BUCKETS.clear()
+                    re_mod._OFFER_RATE_BUCKETS.update(saved_buckets)
+
+            chk = sqlite3.connect(tdb)
+            chk.row_factory = sqlite3.Row
+            try:
+                leads = chk.execute("SELECT * FROM leads ORDER BY id ASC").fetchall()
+                self.assertEqual(len(leads), 1)
+                self.assertEqual(leads[0]['domain_name'], 'cf-active.org')
+                self.assertEqual(leads[0]['domain_id'], cf_id)
+                self.assertEqual(leads[0]['source'], 'lander')
+                self.assertEqual(leads[0]['offer_amount'], 2500.0)
+            finally:
+                chk.close()
+
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
 
     def test_lot5b_lander_storefront_browser_qa_fixes(self):
         from services import redirect_engine as re_mod
@@ -16697,7 +17193,7 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
 
         def _dispatch_get(host, path, trust_proxy=False, extra_headers=None, is_head=False):
             h = re_mod.RedirectHttpRequestHandler.__new__(re_mod.RedirectHttpRequestHandler)
-            h.client_address = ('203.0.113.10', 12345)
+            h.client_address = ('93.184.216.34', 12345)
             h.request_version = 'HTTP/1.1'
             h.command = 'HEAD' if is_head else 'GET'
             h.requestline = f'{h.command} {path} HTTP/1.1'
@@ -16968,6 +17464,7 @@ class TestLot4LanderAndStorefrontOverhaul(unittest.TestCase):
                 self.assertEqual(tbls, 37)
             finally:
                 conn.close()
+
 
 
 class TestPrePushLotASecurityAndDualMail(unittest.TestCase):
@@ -17459,6 +17956,7 @@ class TestPrePushLotASecurityAndDualMail(unittest.TestCase):
                 conn.close()
 
 
+
 class TestPrePushLotBLandersTldInspectSync(unittest.TestCase):
     """LOT-B: Landers by registrar/marketplace, TLD eligibility (Unstoppable/Atom/6 MPs),
     ..tld filter fix, 5 Inspect modules, and Save/UI sync."""
@@ -17609,8 +18107,10 @@ class TestPrePushLotBLandersTldInspectSync(unittest.TestCase):
             'registrar': 'Porkbun', 'dns_provider': 'Cloudflare',
             'current_nameservers': 'a.ns.cloudflare.com', 'sales_lander': 'afternic'
         }))
-        self.assertIsNone(crm._https_lander_badge({'registrar': 'Namecheap', 'sales_lander': 'spaceship'}))
-        self.assertIsNone(crm._https_lander_badge({'registrar': 'Unstoppable Domains', 'sales_lander': 'spaceship'}))
+        self.assertEqual(crm._https_lander_badge({'registrar': 'Namecheap', 'sales_lander': 'spaceship'}),
+                         'Live SSL SellerHub')
+        self.assertEqual(crm._https_lander_badge({'registrar': 'Unstoppable Domains', 'sales_lander': 'spaceship'}),
+                         'Live SSL SellerHub')
 
         # 4. Porkbun / GoDaddy / Dynadot without DNS target emit explicit manual step (never silent success)
         for dom_name, reg_name in ((self.DOM_PB, 'Porkbun'), (self.DOM_GD, 'GoDaddy'), (self.DOM_DY, 'Dynadot')):
@@ -18010,7 +18510,7 @@ class TestPrePushLotBLandersTldInspectSync(unittest.TestCase):
 
         # 2. Frontend Save/UI sync contracts in domainhub-modals.js
         mod_js = self._read('static/js/domainhub-modals.js')
-        self.assertIn('d.effective_ns_locked = isCfSave ? true : Boolean(nsLocked);', mod_js)
+        self.assertIn('d.effective_ns_locked = Boolean(nsLocked);', mod_js)
         self.assertIn('d.effective_records_unlocked = Boolean(recordsUnlocked);', mod_js)
         self.assertIn('payload.dnrater_bin_usd = dnrManualVal;', mod_js)
         self.assertIn('d.effective_ns_locked = prevState.effective_ns_locked;', mod_js)
@@ -18052,6 +18552,7 @@ class TestPrePushLotBLandersTldInspectSync(unittest.TestCase):
                 self.assertEqual(tbls, 37)
             finally:
                 conn.close()
+
 
 
 class TestPrePushLotCHowItWorksOverhaul(unittest.TestCase):
@@ -18295,6 +18796,7 @@ class TestPrePushLotCHowItWorksOverhaul(unittest.TestCase):
                 conn.close()
 
 
+
 class TestSovereignAutoDnsPush(unittest.TestCase):
     """SOV-AUTO-DNS: VPS public IPv4 validation/precedence, automatic A @ + A www
     DNS push on Sovereign Lander activation via active NS/registrar API or
@@ -18437,7 +18939,9 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
 
     def test_registrar_and_active_ns_auto_push_and_cleanup_preserves_mx_txt_ns(self):
         # Domain labelled Unstoppable Domains but delegated to Spaceship active NS:
-        # _resolve_txt_push_route must route to Spaceship.
+        # _resolve_txt_push_route still routes to Spaceship, while _apply_sales_lander_v2
+        # auto-heals the registrar/DNS NS mismatch (ns_locked=0) back to Unstoppable
+        # default NS before Phase 1 & Phase 2 sovereign DNS push.
         did = self._insert_domain(
             self.DOM_NS_ROUTE,
             registrar='Unstoppable Domains',
@@ -18448,23 +18952,33 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
         sp_adapter = mock.MagicMock()
         sp_adapter.name = 'Spaceship'
         sp_adapter.is_configured.return_value = True
-        sp_adapter.list_dns_records.return_value = {
+
+        ud_adapter = mock.MagicMock()
+        ud_adapter.name = 'Unstoppable Domains'
+        ud_adapter.is_configured.return_value = True
+        ud_adapter.check_api_status.return_value = {'status': 'ok'}
+        ud_adapter.get_domain_info.return_value = {
+            'success': True,
+            'nameservers': ['launch1.spaceship.net', 'launch2.spaceship.net'],
+        }
+        ud_adapter.reset_nameservers_to_default.return_value = {
+            'success': True,
+            'nameservers': ['ns1.unstoppabledomains.com', 'ns2.unstoppabledomains.com'],
+            'operation_id': 'op-ud-reset',
+        }
+        ud_adapter.list_dns_records.return_value = {
             'records': [
                 {'type': 'A', 'host': '@', 'value': '1.1.1.1'},
                 {'type': 'A', 'host': 'www', 'value': '2.2.2.2'},
                 {'type': 'CNAME', 'host': 'www', 'value': 'old.parking.test'},
                 {'type': 'MX', 'host': '@', 'value': 'mailserver.purelymail.com'},
                 {'type': 'TXT', 'host': '@', 'value': 'v=spf1 include:_spf.purelymail.com ~all'},
-                {'type': 'NS', 'host': '@', 'value': 'launch1.spaceship.net'},
+                {'type': 'NS', 'host': '@', 'value': 'ns1.unstoppabledomains.com'},
                 {'type': 'A', 'host': 'blog', 'value': '8.8.4.4'},
             ]
         }
-        sp_adapter.add_dns_record.return_value = {'success': True}
-        sp_adapter.remove_dns_record.return_value = {'success': True}
-
-        ud_adapter = mock.MagicMock()
-        ud_adapter.name = 'Unstoppable Domains'
-        ud_adapter.is_configured.return_value = True
+        ud_adapter.add_dns_record.return_value = {'success': True}
+        ud_adapter.remove_dns_record.return_value = {'success': True}
 
         def _fake_get_adapter(label):
             if (label or '').strip().lower() == 'spaceship':
@@ -18473,14 +18987,21 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
 
         conn = crm.get_db()
         try:
+            cur = conn.cursor()
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)):
+                route, prov_label, _ = crm._resolve_txt_push_route(cur, did, 'Unstoppable Domains')
+            self.assertEqual(route, 'registrar')
+            self.assertEqual(prov_label, 'Spaceship')
+
             dom = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did,)).fetchone())
             with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)):
                 ok, steps, err = crm._apply_sales_lander_for_domain(conn, dom, 'sovereign')
             self.assertTrue(ok, err)
             self.assertIsNone(err)
-            ud_adapter.add_dns_record.assert_not_called()
+            ud_adapter.reset_nameservers_to_default.assert_called_once_with(self.DOM_NS_ROUTE)
+            sp_adapter.add_dns_record.assert_not_called()
 
-            add_calls = [c.args for c in sp_adapter.add_dns_record.call_args_list]
+            add_calls = [c.args for c in ud_adapter.add_dns_record.call_args_list]
             self.assertEqual(
                 add_calls,
                 [
@@ -18488,7 +19009,7 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
                     (self.DOM_NS_ROUTE, 'A', 'www', '45.55.66.77', 600),
                 ],
             )
-            rm_calls = [c.args for c in sp_adapter.remove_dns_record.call_args_list]
+            rm_calls = [c.args for c in ud_adapter.remove_dns_record.call_args_list]
             self.assertIn((self.DOM_NS_ROUTE, 'CNAME', 'www', 'old.parking.test'), rm_calls)
             self.assertIn((self.DOM_NS_ROUTE, 'A', '@', '1.1.1.1'), rm_calls)
             self.assertIn((self.DOM_NS_ROUTE, 'A', 'www', '2.2.2.2'), rm_calls)
@@ -18498,15 +19019,17 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
 
             self.assertFalse(any(s.get('status') == 'manual' for s in steps), steps)
             step_map = {s.get('step'): s.get('status') for s in steps}
+            self.assertEqual(step_map.get('restore_base_ns'), 'ok')
             self.assertEqual(step_map.get('sovereign_a_apex'), 'ok')
             self.assertEqual(step_map.get('sovereign_a_www'), 'ok')
             self.assertEqual(step_map.get('sovereign_lander'), 'ok')
 
             row = conn.execute(
-                "SELECT sales_lander, dns_configured FROM domains WHERE id = ?", (did,)
+                "SELECT sales_lander, dns_configured, current_nameservers FROM domains WHERE id = ?", (did,)
             ).fetchone()
             self.assertEqual(row['sales_lander'], 'sovereign')
             self.assertEqual(int(row['dns_configured'] or 0), 1)
+            self.assertIn('unstoppabledomains.com', row['current_nameservers'])
         finally:
             conn.close()
 
@@ -18655,6 +19178,7 @@ class TestSovereignAutoDnsPush(unittest.TestCase):
                 self.assertEqual(tbls, 37)
             finally:
                 conn.close()
+
 
 
 class TestLanderV2EngineAndForwardingTeardown(unittest.TestCase):
@@ -19220,7 +19744,7 @@ class TestLanderV2EngineAndForwardingTeardown(unittest.TestCase):
 
             self.assertTrue(res_dy['ok'], res_dy)
             self.assertEqual(res_dy['https_mode'], 'vps_ssl')
-            self.assertTrue(any(cmd == 'set_for_sale' and p.get('for_sale_type') == 'not_for_sale' for cmd, p in dy_calls), dy_calls)
+            self.assertFalse(any(cmd == 'set_for_sale' and p.get('for_sale_type') == 'not_for_sale' for cmd, p in dy_calls), dy_calls)
             set_dns2_calls = [p for cmd, p in dy_calls if cmd == 'set_dns2']
             self.assertEqual(len(set_dns2_calls), 1, dy_calls)
             vals_str = json.dumps(set_dns2_calls[0]).lower()
@@ -19342,6 +19866,7 @@ class TestLanderV2EngineAndForwardingTeardown(unittest.TestCase):
 
         pb_ad = mock.MagicMock()
         pb_ad.name = 'Porkbun'
+        del pb_ad.list_nameservers
         pb_ad.is_configured.return_value = True
         pb_ad.check_api_status.return_value = {'status': 'ok'}
         pb_ad.get_domain_info.return_value = {'nameservers': ['curitiba.ns.porkbun.com']}
@@ -20015,6 +20540,10 @@ class TestNsLanderModesAndCatchallWarning(unittest.TestCase):
              'dns_safe', '', 'Sovereign Lander (VPS DNS - Keep NS)', False),
             ({'registrar': 'Dynadot', 'current_nameservers': 'ns1.dynadot.com', 'sales_lander': 'dynadot'},
              'dns_safe', '', 'Dynadot (Native Lander - Keep NS)', False),
+            ({'registrar': 'Dynadot', 'current_nameservers': 'ns1.dyna-ns.net,ns2.dyna-ns.net', 'sales_lander': 'dynadot'},
+             'dns_safe', '', 'Dynadot (Native Lander - Keep NS)', False),
+            ({'registrar': 'Dynadot', 'current_nameservers': 'ns1.dyna-ns.net,ns2.dyna-ns.net', 'sales_lander': 'sovereign'},
+             'dns_safe', '', 'Sovereign Lander (VPS DNS - Keep NS)', False),
             ({'registrar': 'Porkbun', 'current_nameservers': 'curitiba.ns.porkbun.com', 'sales_lander': 'dynadot'},
              'redirect', '', 'Dynadot (301 Redirect - Keep NS)', False),
             ({'registrar': 'Unstoppable Domains', 'current_nameservers': 'ns1.unstoppabledomains.com', 'sales_lander': 'unstoppable'},
@@ -20045,7 +20574,7 @@ class TestNsLanderModesAndCatchallWarning(unittest.TestCase):
              'ns_lander', 'sedo', 'Sedo (NS Lander - Catch-All OFF)', True),
             ({'registrar': 'Porkbun', 'current_nameservers': 'launch1.spaceship.net,launch2.spaceship.net', 'sales_lander': 'spaceship'},
              'ns_lander', 'spaceship', 'Spaceship SellerHub (NS Lander - Catch-All OFF)', True),
-            ({'registrar': 'Dynadot', 'current_nameservers': 'ns1.dyna-ns.net,ns2.dyna-ns.net', 'sales_lander': 'dynadot'},
+            ({'registrar': 'Porkbun', 'current_nameservers': 'ns1.dyna-ns.net,ns2.dyna-ns.net', 'sales_lander': 'dynadot'},
              'ns_lander', 'dynadot', 'Dynadot (NS Lander - Catch-All OFF)', True),
         ]
         for row, exp_mode, exp_prov, exp_lbl, exp_imp in ns_cases:
@@ -20092,6 +20621,7 @@ class TestNsLanderModesAndCatchallWarning(unittest.TestCase):
         # 2. NS takeover to Afternic saves base_nameservers, pushes NS, sets catchall_status=Disabled & emits warning
         pb_ad = mock.MagicMock()
         pb_ad.name = 'Porkbun'
+        del pb_ad.list_nameservers
         pb_ad.is_configured.return_value = True
         pb_ad.check_api_status.return_value = {'status': 'ok'}
         pb_ad.get_domain_info.return_value = {'nameservers': ['curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com']}
@@ -21457,8 +21987,8 @@ class TestPhase1BrandingAndLicenseSignature(unittest.TestCase):
         self.assertEqual(data.get('cff-version'), '1.2.0')
         self.assertEqual(data.get('title'), 'AssetCurators OS')
         self.assertEqual(data.get('type'), 'software')
-        self.assertEqual(data.get('version'), '1.0.0')
-        self.assertEqual(data.get('date-released'), '2026-12-03')
+        self.assertEqual(data.get('version'), '1.1.0')
+        self.assertEqual(data.get('date-released'), '2026-12-22')
         self.assertEqual(data.get('license-url'),
                          'https://polyformproject.org/licenses/noncommercial/1.0.0/')
         self.assertTrue(data.get('keywords'), 'CITATION.cff: keywords missing')
@@ -21477,7 +22007,7 @@ class TestPhase1BrandingAndLicenseSignature(unittest.TestCase):
             'org.opencontainers.image.vendor="AssetCurators"',
             'org.opencontainers.image.url="https://www.linkedin.com/in/hafid-baslam/"',
             'org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"',
-            'org.opencontainers.image.version="1.0.0"',
+            'org.opencontainers.image.version="1.1.0"',
         ):
             self.assertIn(frag, dockerfile, 'OCI label missing: ' + frag)
         # Functional directives stay intact (INT-01 + runtime contract)
@@ -21496,7 +22026,7 @@ class TestPhase1BrandingAndLicenseSignature(unittest.TestCase):
         self.assertEqual(j.get('app'), 'domain-portfolio-crm',
                          'the "app" key must be preserved (CapRover healthcheck)')
         self.assertEqual(j.get('product'), 'AssetCurators OS')
-        self.assertEqual(j.get('version'), '1.0.0')
+        self.assertEqual(j.get('version'), '1.1.0')
         self.assertEqual(j.get('author'), 'Hafid Baslam')
         self.assertEqual(j.get('license'), 'PolyForm-Noncommercial-1.0.0')
         self.assertTrue(j.get('time'))
@@ -21505,7 +22035,7 @@ class TestPhase1BrandingAndLicenseSignature(unittest.TestCase):
     def test_footer_signature_safe_links_and_a11y(self):
         footer = self.footer.decode('ascii')
         self.assertIn('class="dh-footer-copy"', footer)
-        self.assertIn('AssetCurators OS v1.0.0', footer)
+        self.assertIn('AssetCurators OS v1.1.0', footer)
         self.assertIn('Created by', footer)
         self.assertIn('Hafid Baslam', footer)
         for frag in (
@@ -22423,4 +22953,5456 @@ class TestPhase5bSecurityAndCleanClone(unittest.TestCase):
                      '*.ps1 text eol=crlf', '*.png binary', '*.ico binary'):
             self.assertIn(line, gitattr.splitlines(),
                           '.gitattributes missing: ' + line)
+
+
+class TestLanderV3CaproverNsResetAndOpsHardening(unittest.TestCase):
+    """LANDER-V3-1: CapRover v2 connector + SSRF/test-mode guards, 6-registrar
+    reset_nameservers_to_default, parking/foreign NS auto-heal (pimcenter/botmite/yobees),
+    sovereign CapRover attach/SSL/detach lifecycle, Truth Sync Unknown domain & NS error
+    domain logging, Sedo 45s timeout + retry, external UD/Atom 7-day terminal manual
+    delistings, and 245-route / 37-table invariants."""
+
+    DOM_PARK = 'lv3-pimcenter-park.com'
+    DOM_MISMATCH = 'lv3-botmite-mismatch.com'
+    DOM_LOCKED = 'lv3-yobees-locked.com'
+    DOM_GD_PARK = 'lv3-gd-park.com'
+    DOM_SOV = 'lv3-sovereign-cap.com'
+    DOM_TRUTH_PM = 'lv3-truth-unknown-pm.com'
+    DOM_TRUTH_NS = 'lv3-truth-ns-err.com'
+    DOM_OUTBOX_UD = 'lv3-outbox-ud-ext.com'
+    DOM_OUTBOX_AT = 'lv3-outbox-atom-7d.com'
+    ALL_DOMS = (
+        DOM_PARK, DOM_MISMATCH, DOM_LOCKED, DOM_GD_PARK, DOM_SOV,
+        DOM_TRUTH_PM, DOM_TRUTH_NS, DOM_OUTBOX_UD, DOM_OUTBOX_AT,
+    )
+
+    def setUp(self):
+        self._saved_env = {
+            k: os.environ.get(k)
+            for k in (
+                'CAPROVER_URL', 'CAPROVER_PASSWORD', 'CAPROVER_LANDER_APP',
+                'REDIRECT_ENGINE_PUBLIC_IP', 'CRM_TEST_MODE',
+            )
+        }
+        os.environ['REDIRECT_ENGINE_PUBLIC_IP'] = '45.55.66.77'
+        os.environ.pop('CAPROVER_URL', None)
+        os.environ.pop('CAPROVER_PASSWORD', None)
+        os.environ.pop('CAPROVER_LANDER_APP', None)
+        self._cleanup()
+
+    def tearDown(self):
+        self._cleanup()
+        for k, v in self._saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def _cleanup(self):
+        conn = crm.get_db()
+        try:
+            for k in ('cfg:CAPROVER_URL', 'cfg:CAPROVER_PASSWORD', 'cfg:CAPROVER_LANDER_APP'):
+                conn.execute("DELETE FROM app_settings WHERE key = ?", (k,))
+            for name in self.ALL_DOMS:
+                row = conn.execute("SELECT id FROM domains WHERE domain_name = ?", (name,)).fetchone()
+                if row:
+                    did = row[0]
+                    for tbl in ('marketplace_listings', 'dns_audit_logs', 'offers',
+                                'renewal_costs', 'domain_sales', 'pending_delistings', 'expiry_alerts'):
+                        conn.execute(f"DELETE FROM {tbl} WHERE domain_id = ?", (did,))
+                for m_tbl in ('atom_sync', 'afternic_sync', 'sellerhub_sync', 'sedo_sync',
+                              'dynadot_sync', 'ud_sync', 'purelymail_sync'):
+                    conn.execute(f"DELETE FROM {m_tbl} WHERE domain_name = ?", (name,))
+                conn.execute("DELETE FROM domains WHERE domain_name = ?", (name,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _insert_domain(self, name, registrar='Porkbun', dns_provider=None, ns='',
+                       base_ns='', sales_lander='', catchall_status='Active',
+                       ns_locked=0, buy_now=2500.0):
+        tld = '.' + (crm._extract_domain_tld(name) or 'com')
+        conn = crm.get_db()
+        try:
+            cur = conn.execute(
+                "INSERT INTO domains (domain_name, tld, status, registrar, dns_provider, "
+                "current_nameservers, base_nameservers, sales_lander, catchall_status, "
+                "ns_locked, dns_configured, buy_now_price) "
+                "VALUES (?, ?, 'Actif', ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                (name, tld, registrar, dns_provider, ns, base_ns, sales_lander,
+                 catchall_status, ns_locked, buy_now),
+            )
+            conn.commit()
+            return cur.lastrowid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _unconf():
+        m = mock.MagicMock()
+        m.is_configured.return_value = False
+        return m
+
+    def test_caprover_client_ssrf_test_mode_login_probe_provision_detach_and_config_store(self):
+        from connectors.caprover import CapRoverClient
+        from services import config_store as cs
+
+        # 1. Config store schema + enc:v3: encryption + masking + ALL_CONNECTOR_ENV_KEYS
+        self.assertIn('caprover', cs.CONFIG_SCHEMA)
+        for env_k in ('CAPROVER_URL', 'CAPROVER_PASSWORD', 'CAPROVER_LANDER_APP'):
+            self.assertIn(env_k, cs.ALL_CONNECTOR_ENV_KEYS)
+        pwd_field = cs.get_schema_field('CAPROVER_PASSWORD')
+        self.assertTrue(pwd_field and pwd_field['secret'])
+        app_field = cs.get_schema_field('CAPROVER_LANDER_APP')
+        self.assertEqual(app_field.get('default'), 'domain-lander-engine')
+
+        conn = crm.get_db()
+        try:
+            saved_res = cs.save_ui_config(
+                conn,
+                {
+                    'CAPROVER_URL': 'https://captain.example.com',
+                    'CAPROVER_PASSWORD': 'super-secret-caprover-pwd',
+                    'CAPROVER_LANDER_APP': 'domain-lander-engine',
+                },
+                sync_to_env=False,
+            )
+            self.assertEqual(saved_res['CAPROVER_PASSWORD'], 'ok')
+            raw_pwd_row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = 'cfg:CAPROVER_PASSWORD'"
+            ).fetchone()
+            self.assertTrue(raw_pwd_row and raw_pwd_row[0].startswith('enc:v3:'))
+            ov = cs.get_ui_config_overview(conn)
+            cap_entries = {e['key']: e for e in ov.get('caprover', [])}
+            self.assertNotIn('super-secret-caprover-pwd', cap_entries['CAPROVER_PASSWORD']['value_or_masked'])
+            self.assertTrue(cap_entries['CAPROVER_PASSWORD']['value_or_masked'].startswith('\u2022' * 4))
+        finally:
+            conn.close()
+
+        client = CapRoverClient()
+
+        # 2. Anti-SSRF validation
+        bad_urls = (
+            'http://127.0.0.1:3000',
+            'http://10.0.0.5:3000',
+            'http://192.168.1.10',
+            'http://169.254.169.254/latest/meta-data',
+            'ftp://captain.example.com',
+            'https://user:pass@captain.example.com',
+        )
+        for bad_u in bad_urls:
+            with self.assertRaises(ValueError, msg=f'SSRF check must reject {bad_u}'):
+                client.validate_url(bad_u)
+
+        # 3. Fail-closed under CRM_TEST_MODE=1 (zero HTTP calls)
+        with mock.patch.dict(os.environ, {
+            'CAPROVER_URL': 'https://captain.example.com',
+            'CAPROVER_PASSWORD': 'super-secret-caprover-pwd',
+            'CRM_TEST_MODE': '1',
+        }), mock.patch('connectors.caprover.requests.request') as req_mock:
+            with self.assertRaises(RuntimeError) as cm_tm:
+                client.login()
+            self.assertIn('CRM_TEST_MODE=1', str(cm_tm.exception))
+            req_mock.assert_not_called()
+
+        # 4. Login, probe (via POST /api/settings/probe/caprover), idempotent provision & detach
+        custom_domains_state = []
+        calls = []
+
+        class _CapResp:
+            def __init__(self, status_code, body):
+                self.status_code = status_code
+                self._body = body
+                self.text = json.dumps(body)
+
+            def json(self):
+                return self._body
+
+        def _fake_cap_request(method, url, json=None, headers=None, timeout=15, allow_redirects=False):
+            calls.append((method, url, json, dict(headers or {}), timeout, allow_redirects))
+            self.assertFalse(allow_redirects)
+            self.assertEqual((headers or {}).get('x-namespace'), 'captain')
+            if url.endswith('/api/v2/login'):
+                return _CapResp(200, {'status': 100, 'data': {'token': 'cap-jwt-token-xyz'}})
+            self.assertEqual((headers or {}).get('x-captain-auth'), 'cap-jwt-token-xyz')
+            if url.endswith('/api/v2/user/apps/appDefinitions'):
+                return _CapResp(200, {
+                    'status': 100,
+                    'data': {'appDefinitions': [
+                        {'appName': 'domain-lander-engine', 'customDomain': list(custom_domains_state)},
+                    ]},
+                })
+            if url.endswith('/api/v2/user/apps/appDefinitions/customdomain'):
+                dom = (json or {}).get('customDomain')
+                if not any(d['publicDomain'] == dom for d in custom_domains_state):
+                    custom_domains_state.append({'publicDomain': dom, 'hasSsl': False})
+                return _CapResp(200, {'status': 100, 'description': 'Domain added'})
+            if url.endswith('/api/v2/user/apps/appDefinitions/enablecustomdomainssl'):
+                dom = (json or {}).get('customDomain')
+                for d in custom_domains_state:
+                    if d['publicDomain'] == dom:
+                        d['hasSsl'] = True
+                return _CapResp(200, {'status': 100, 'description': 'SSL enabled'})
+            if url.endswith('/api/v2/user/apps/appDefinitions/removecustomdomain'):
+                dom = (json or {}).get('customDomain')
+                custom_domains_state[:] = [d for d in custom_domains_state if d['publicDomain'] != dom]
+                return _CapResp(200, {'status': 100, 'description': 'Domain removed'})
+            return _CapResp(404, {'status': 404, 'description': 'Not found'})
+
+        c = make_authed_client()
+        with mock.patch.dict(os.environ, {
+            'CAPROVER_URL': 'https://captain.example.com',
+            'CAPROVER_PASSWORD': 'super-secret-caprover-pwd',
+            'CAPROVER_LANDER_APP': 'domain-lander-engine',
+            'CRM_TEST_MODE': '0',
+        }), mock.patch('services.ssrf.is_public_hostname', return_value=True), \
+             mock.patch('connectors.caprover.requests.request', side_effect=_fake_cap_request):
+            # Probe via existing route POST /api/settings/probe/caprover
+            with mock.patch.object(crm, 'CAPROVER', client):
+                r_probe = c.post('/api/settings/probe/caprover', headers=hdrs())
+            self.assertEqual(r_probe.status_code, 200, r_probe.get_json())
+            j_probe = r_probe.get_json() or {}
+            self.assertTrue(j_probe.get('success'), j_probe)
+            self.assertEqual(j_probe.get('status'), 'ok')
+            self.assertTrue(j_probe.get('app_found'))
+            self.assertEqual(j_probe.get('app_name'), 'domain-lander-engine')
+            self.assertNotIn('super-secret-caprover-pwd', json.dumps(j_probe))
+            self.assertNotIn('cap-jwt-token-xyz', json.dumps(j_probe))
+
+            # Provision domain + www + SSL
+            prov1 = client.provision_domain('Example.COM', include_www=True)
+            self.assertTrue(prov1['success'], prov1)
+            self.assertEqual(prov1['status'], 'ok')
+            self.assertTrue(prov1['attached'])
+            self.assertTrue(prov1['ssl_enabled'])
+            self.assertFalse(prov1['ssl_pending'])
+            post_paths_1 = [u for m, u, *_ in calls if m == 'POST' and not u.endswith('/login')]
+            self.assertEqual(post_paths_1.count('https://captain.example.com/api/v2/user/apps/appDefinitions/customdomain'), 2)
+            self.assertEqual(post_paths_1.count('https://captain.example.com/api/v2/user/apps/appDefinitions/enablecustomdomainssl'), 2)
+
+            # Second provision call is idempotent (0 POST writes)
+            calls.clear()
+            prov2 = client.provision_domain('example.com', include_www=True)
+            self.assertTrue(prov2['success'])
+            self.assertTrue(prov2['ssl_enabled'])
+            self.assertEqual([u for m, u, *_ in calls if m == 'POST'], [])
+
+            # Detach domain + www, then second detach is idempotent (0 POST writes)
+            calls.clear()
+            det1 = client.detach_domain('example.com', include_www=True)
+            self.assertTrue(det1['success'])
+            self.assertTrue(det1['detached'])
+            self.assertEqual(len([u for m, u, *_ in calls if m == 'POST']), 2)
+
+            calls.clear()
+            det2 = client.detach_domain('example.com', include_www=True)
+            self.assertTrue(det2['success'])
+            self.assertFalse(det2['detached'])
+            self.assertEqual([u for m, u, *_ in calls if m == 'POST'], [])
+
+            # Error sanitization never leaks password or token
+            def _err_req(*args, **kwargs):
+                return _CapResp(500, {'status': 500, 'description': 'bad super-secret-caprover-pwd cap-jwt-token-xyz'})
+
+            with mock.patch('connectors.caprover.requests.request', side_effect=_err_req):
+                probe_err = client.probe()
+            self.assertEqual(probe_err['status'], 'error')
+            self.assertNotIn('super-secret-caprover-pwd', probe_err['message'])
+
+    def test_reset_nameservers_to_default_all_six_registrars(self):
+        from connectors.registrars import (
+            DynadotAdapter, GoDaddyAdapter, NamecheapAdapter,
+            PorkbunAdapter, SpaceshipAdapter, UnstoppableAdapter,
+        )
+
+        # 1. Unstoppable
+        ud = UnstoppableAdapter()
+        with mock.patch.dict(os.environ, {'UNSTOPPABLE_API_KEY': 'ud-k'}), \
+             mock.patch.object(ud, '_action', return_value={'results': [{'success': True, 'operationId': 'op1'}]}) as m_ud:
+            r_ud = ud.reset_nameservers_to_default('alpha.com')
+        self.assertTrue(r_ud['success'])
+        m_ud.assert_called_once_with('ud_dns_nameservers_set_default', {'domains': [{'name': 'alpha.com'}]}, timeout=20)
+
+        # 2. Spaceship
+        sp = SpaceshipAdapter()
+
+        class _OkResp:
+            content = b''
+
+            def raise_for_status(self):
+                return None
+
+        with mock.patch.dict(os.environ, {'SPACESHIP_API_KEY': 'sp-k', 'SPACESHIP_API_SECRET': 'sp-s'}), \
+             mock.patch.object(sp, '_request', return_value=_OkResp()) as m_sp:
+            r_sp = sp.reset_nameservers_to_default('beta.com')
+        self.assertTrue(r_sp['success'])
+        self.assertEqual(r_sp['nameservers'], ['launch1.spaceship.net', 'launch2.spaceship.net'])
+        m_sp.assert_called_once()
+        self.assertEqual(m_sp.call_args.args[0], 'PUT')
+        self.assertEqual(m_sp.call_args.kwargs['json'], {'provider': 'basic'})
+
+        # 3. Namecheap
+        nc = NamecheapAdapter()
+        nc_resp = mock.MagicMock(text='<ApiResponse Status="OK"></ApiResponse>')
+        with mock.patch.dict(os.environ, {'NAMECHEAP_API_USER': 'u', 'NAMECHEAP_API_KEY': 'k'}), \
+             mock.patch.object(nc, '_request_with_ip_retry', return_value=nc_resp) as m_nc, \
+             mock.patch.object(nc, '_check_xml_errors'):
+            r_nc = nc.reset_nameservers_to_default('gamma.com')
+        self.assertTrue(r_nc['success'])
+        self.assertEqual(r_nc['nameservers'], ['dns1.registrar-servers.com', 'dns2.registrar-servers.com'])
+        self.assertEqual(m_nc.call_args.args[1]['Command'], 'namecheap.domains.dns.setDefault')
+
+        # 4. Dynadot
+        dy = DynadotAdapter()
+        dy_calls = []
+
+        def _dy_side_effect(cmd, params=None, timeout=15):
+            dy_calls.append((cmd, dict(params or {})))
+            if cmd == 'domain_info':
+                return {'DomainInfoResponse': {'DomainInfo': {
+                    'NameServerSettings': {'NameServers': [{'ServerName': 'ns1.bodis.com'}, {'ServerName': 'ns2.bodis.com'}]},
+                }}}
+            if cmd == 'set_clear_domain_setting':
+                return {'SetClearDomainSettingResponse': {'Status': 'success'}}
+            if cmd == 'get_dns':
+                return {'GetDnsResponse': {'GetDns': {
+                    'MainRecords': [{'RecordType': 'TXT', 'Value': 'v=spf1 ~all'}],
+                }}}
+            if cmd == 'set_dns2':
+                return {'SetDnsResponse': {'Status': 'success'}}
+            raise AssertionError(f'Unexpected Dynadot API3 command: {cmd}')
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-k'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_dy_side_effect):
+            r_dy = dy.reset_nameservers_to_default('delta.com')
+        self.assertTrue(r_dy['success'])
+        self.assertEqual(r_dy['nameservers'], ['ns1.dyna-ns.net', 'ns2.dyna-ns.net'])
+        cmds = [c[0] for c in dy_calls]
+        self.assertNotIn('set_ns', cmds)
+        self.assertIn(('set_clear_domain_setting', {'domain': 'delta.com', 'service': 'nameservers'}), dy_calls)
+        set_dns2_calls = [p for c, p in dy_calls if c == 'set_dns2']
+        self.assertEqual(len(set_dns2_calls), 1)
+        self.assertNotIn('add_dns_to_current_setting', set_dns2_calls[0])
+        self.assertEqual(set_dns2_calls[0]['main_record_type0'], 'txt')
+        self.assertEqual(set_dns2_calls[0]['main_record0'], 'v=spf1 ~all')
+
+        # 5. Porkbun
+        pb = PorkbunAdapter()
+        with mock.patch.dict(os.environ, {'PORKBUN_API_KEY': 'pk', 'PORKBUN_SECRET_API_KEY': 'sk'}), \
+             mock.patch('connectors.registrars.requests.post', return_value=_OkResp()) as m_pb:
+            r_pb = pb.reset_nameservers_to_default('epsilon.com')
+        self.assertTrue(r_pb['success'])
+        self.assertEqual(r_pb['nameservers'], [
+            'curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com',
+            'maceio.ns.porkbun.com', 'salvador.ns.porkbun.com',
+        ])
+        self.assertIn('/domain/updateNs/epsilon.com', m_pb.call_args.args[0])
+
+        # 6. GoDaddy honest manual_required
+        gd = GoDaddyAdapter()
+        r_gd = gd.reset_nameservers_to_default('zeta.com')
+        self.assertFalse(r_gd['success'])
+        self.assertTrue(r_gd['manual_required'])
+        self.assertIn('base_nameservers', r_gd['message'])
+
+    def test_universal_lander_autoheal_parking_foreign_ns_locked_and_caprover_lifecycle(self):
+        # 1. pimcenter pattern: Porkbun domain parked on bodis.com/afternic.com (ns_locked=0)
+        #    -> auto-resets via reset_nameservers_to_default before Phase 1 & Phase 2.
+        did_park = self._insert_domain(
+            self.DOM_PARK, registrar='Porkbun',
+            ns='ns1.bodis.com, ns2.bodis.com', ns_locked=0,
+        )
+        # 2. botmite pattern: Porkbun domain delegated to Namecheap NS (ns_locked=0)
+        #    -> auto-resets to Porkbun NS and switches effective provider to Porkbun.
+        did_mismatch = self._insert_domain(
+            self.DOM_MISMATCH, registrar='Porkbun',
+            ns='dns1.registrar-servers.com, dns2.registrar-servers.com', ns_locked=0,
+        )
+        # 3. yobees pattern: parked NS with ns_locked=1 -> Fail Loud 403 blocked_ns_locked.
+        did_locked = self._insert_domain(
+            self.DOM_LOCKED, registrar='Namecheap',
+            ns='ns1.afternic.com, ns2.afternic.com', ns_locked=1,
+        )
+        # 4. GoDaddy parked without base_nameservers -> honest manual_required.
+        did_gd = self._insert_domain(
+            self.DOM_GD_PARK, registrar='GoDaddy',
+            ns='ns1.parkingcrew.net, ns2.parkingcrew.net', ns_locked=0,
+        )
+        # 5. Sovereign CapRover attach + ssl_pending + detach lifecycle.
+        did_sov = self._insert_domain(
+            self.DOM_SOV, registrar='Porkbun',
+            ns='curitiba.ns.porkbun.com, fortaleza.ns.porkbun.com', ns_locked=0,
+        )
+
+        pb_ad = mock.MagicMock()
+        pb_ad.name = 'Porkbun'
+        del pb_ad.list_nameservers
+        pb_ad.is_configured.return_value = True
+        pb_ad.check_api_status.return_value = {'status': 'ok'}
+        pb_ad.get_domain_info.return_value = {'success': True, 'nameservers': ['ns1.bodis.com', 'ns2.bodis.com']}
+        pb_ad.reset_nameservers_to_default.return_value = {
+            'success': True,
+            'nameservers': ['curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com'],
+        }
+        pb_ad.get_url_forwardings.return_value = []
+        pb_ad.list_dns_records.return_value = {'records': []}
+        pb_ad.add_url_forward.return_value = {'success': True}
+        pb_ad.add_dns_record.return_value = {'success': True}
+
+        nc_ad = mock.MagicMock()
+        nc_ad.name = 'Namecheap'
+        del nc_ad.list_nameservers
+        nc_ad.is_configured.return_value = True
+        nc_ad.check_api_status.return_value = {'status': 'ok'}
+
+        from connectors.registrars import GoDaddyAdapter
+        gd_ad = GoDaddyAdapter()
+
+        def _fake_get_adapter(label):
+            low = str(label or '').strip().lower()
+            if 'namecheap' in low:
+                return nc_ad
+            if 'godaddy' in low:
+                return gd_ad
+            return pb_ad
+
+        conn = crm.get_db()
+        try:
+            # A. pimcenter (parking NS auto-heal)
+            dom_park = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_park,)).fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)), \
+                 mock.patch.object(crm, 'AFTERNIC', self._unconf()):
+                res_park = crm._apply_sales_lander_for_domain(conn, dom_park, 'afternic', return_meta=True)
+            self.assertTrue(res_park['ok'], res_park)
+            self.assertEqual(res_park['lander_status'], 'applied')
+            pb_ad.reset_nameservers_to_default.assert_called_once_with(self.DOM_PARK)
+            pb_ad.add_url_forward.assert_any_call(
+                self.DOM_PARK, f'https://www.afternic.com/forsale/{self.DOM_PARK}',
+                subdomain='', forward_type='permanent', include_path='no', wildcard='no',
+            )
+
+            # B. botmite (foreign registrar NS mismatch auto-heal -> switches route to Porkbun)
+            pb_ad.reset_nameservers_to_default.reset_mock()
+            pb_ad.add_url_forward.reset_mock()
+            pb_ad.get_domain_info.return_value = {'success': True, 'nameservers': ['dns1.registrar-servers.com']}
+            dom_mis = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_mismatch,)).fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)), \
+                 mock.patch.object(crm, 'SEDO', self._unconf()):
+                res_mis = crm._apply_sales_lander_for_domain(conn, dom_mis, 'sedo', return_meta=True)
+            self.assertTrue(res_mis['ok'], res_mis)
+            self.assertEqual(res_mis['lander_status'], 'applied')
+            pb_ad.reset_nameservers_to_default.assert_called_once_with(self.DOM_MISMATCH)
+            nc_ad.add_dns_record.assert_not_called()
+            pb_ad.add_url_forward.assert_called()
+
+            # C. yobees (ns_locked=1 -> Fail Loud 403, zero API writes)
+            nc_ad.reset_nameservers_to_default.reset_mock()
+            dom_lk = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_locked,)).fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)):
+                res_lk = crm._apply_sales_lander_for_domain(conn, dom_lk, 'sovereign', return_meta=True)
+            self.assertFalse(res_lk['ok'])
+            self.assertEqual(res_lk['http_status'], 403)
+            self.assertEqual(res_lk['lander_status'], 'blocked_ns_locked')
+            self.assertIn('ns_locked=1', res_lk['error'])
+            nc_ad.reset_nameservers_to_default.assert_not_called()
+
+            # D. GoDaddy parked without base_nameservers -> honest manual_required
+            dom_gd = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_gd,)).fetchone())
+            with mock.patch.dict(os.environ, {'GODADDY_API_KEY': 'k', 'GODADDY_API_SECRET': 's'}), \
+                 mock.patch.object(gd_ad, 'check_api_status', return_value={'status': 'ok'}), \
+                 mock.patch.object(gd_ad, 'get_domain_info', return_value={'success': True, 'nameservers': ['ns1.parkingcrew.net']}), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)):
+                res_gd = crm._apply_sales_lander_for_domain(conn, dom_gd, 'sovereign', return_meta=True)
+            self.assertTrue(res_gd['ok'])
+            self.assertEqual(res_gd['lander_status'], 'manual_required')
+            self.assertFalse(res_gd['dns_configured'])
+
+            # E. Sovereign CapRover auto-provision (ssl_pending graceful) + detach on leave
+            pb_ad.get_domain_info.return_value = {'success': True, 'nameservers': ['curitiba.ns.porkbun.com']}
+            cap_mock = mock.MagicMock()
+            cap_mock.is_configured.return_value = True
+            cap_mock.provision_domain.return_value = {
+                'success': True,
+                'status': 'ssl_pending',
+                'app_name': 'domain-lander-engine',
+                'attached': True,
+                'ssl_enabled': False,
+                'ssl_pending': True,
+            }
+            cap_mock.detach_domain.return_value = {
+                'success': True,
+                'status': 'ok',
+                'app_name': 'domain-lander-engine',
+                'detached': True,
+            }
+            dom_sov = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_sov,)).fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)), \
+                 mock.patch.object(crm, 'CAPROVER', cap_mock):
+                res_sov = crm._apply_sales_lander_for_domain(conn, dom_sov, 'sovereign', return_meta=True)
+            self.assertTrue(res_sov['ok'], res_sov)
+            cap_mock.provision_domain.assert_called_once_with(self.DOM_SOV, include_www=True)
+            step_by_name = {s['step']: s for s in res_sov['steps']}
+            self.assertEqual(step_by_name['caprover_attach']['status'], 'ok')
+            self.assertEqual(step_by_name['caprover_ssl']['status'], 'ssl_pending')
+
+            # Leaving sovereign -> none detaches from CapRover
+            dom_sov_after = crm.row_to_dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_sov,)).fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_fake_get_adapter)), \
+                 mock.patch.object(crm, 'CAPROVER', cap_mock):
+                res_none = crm._apply_sales_lander_for_domain(conn, dom_sov_after, 'none', return_meta=True)
+            self.assertTrue(res_none['ok'], res_none)
+            cap_mock.detach_domain.assert_called_once_with(self.DOM_SOV, include_www=True)
+            self.assertEqual({s['step']: s for s in res_none['steps']}['caprover_detach']['status'], 'ok')
+        finally:
+            conn.close()
+
+    def test_truth_sync_unknown_domain_ns_error_sedo_retry_and_outbox_manual_terminal(self):
+        import io
+        from connectors.sedo import SedoClient
+        from connectors.registrars import UnstoppableOutsideAccountError
+
+        # 1. job_daily_truth_sync: PurelyMail Unknown domain -> INFO + catchall_enabled=0 + last_error='Not in PurelyMail'
+        #    and NS error logs exact domain name + error message.
+        self._insert_domain(
+            self.DOM_TRUTH_PM, registrar='Porkbun',
+            ns='curitiba.ns.porkbun.com', catchall_status='Active',
+        )
+        self._insert_domain(
+            self.DOM_TRUTH_NS, registrar='Spaceship',
+            ns='launch1.spaceship.net', catchall_status='Disabled',
+        )
+
+        pb_ok = mock.MagicMock()
+        pb_ok.is_configured.return_value = True
+        pb_ok.get_domain_info.return_value = {'success': True, 'nameservers': ['curitiba.ns.porkbun.com']}
+
+        sp_err = mock.MagicMock()
+        sp_err.is_configured.return_value = True
+        sp_err.get_domain_info.side_effect = RuntimeError('Spaceship API timeout on zone lookup')
+
+        pm_mock = mock.MagicMock()
+        pm_mock.is_configured.return_value = True
+
+        def _recheck(dom):
+            if dom == self.DOM_TRUTH_PM:
+                raise RuntimeError('Purelymail [INVALID_REQUEST]: Unknown domain')
+            return {}
+
+        pm_mock.recheck_domain_dns.side_effect = _recheck
+        pm_mock.list_domains.return_value = []
+
+        def _truth_adapter(reg):
+            return sp_err if 'spaceship' in (reg or '').lower() else pb_ok
+
+        stdout_buf = io.StringIO()
+        with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(_truth_adapter)), \
+             mock.patch.object(crm, 'PURELYMAIL', pm_mock), \
+             mock.patch('sys.stdout', stdout_buf):
+            crm.job_daily_truth_sync()
+
+        out_txt = stdout_buf.getvalue()
+        self.assertIn(f'[CRON TRUTH] NS error on {self.DOM_TRUTH_NS}', out_txt)
+        self.assertIn('Spaceship API timeout on zone lookup', out_txt)
+        self.assertIn(f'[INFO] [TRUTH] PurelyMail: {self.DOM_TRUTH_PM} is not in PurelyMail', out_txt)
+        self.assertNotIn(f'[CRON TRUTH ERROR] recheck {self.DOM_TRUTH_PM}', out_txt)
+
+        conn = crm.get_db()
+        try:
+            pm_row = conn.execute(
+                "SELECT catchall_enabled, last_error FROM purelymail_sync WHERE domain_name = ?",
+                (self.DOM_TRUTH_PM,),
+            ).fetchone()
+            self.assertIsNotNone(pm_row)
+            self.assertEqual(int(pm_row['catchall_enabled']), 0)
+            self.assertEqual(pm_row['last_error'], 'Not in PurelyMail')
+            dom_ca = conn.execute(
+                "SELECT catchall_status FROM domains WHERE domain_name = ?",
+                (self.DOM_TRUTH_PM,),
+            ).fetchone()
+            self.assertEqual(dom_ca['catchall_status'], 'Disabled')
+        finally:
+            conn.close()
+
+        # 2. Sedo timeout=45 default + 1 automatic retry on ReadTimeout / ConnectionError (0s sleep in CRM_TEST_MODE=1)
+        sedo = SedoClient()
+        sedo_timeouts = []
+        calls_rt = {'n': 0}
+
+        class _SedoOk:
+            status_code = 200
+            text = '<SEDO>OK</SEDO>'
+
+        def _fake_sedo_get(url, params=None, timeout=None):
+            sedo_timeouts.append(timeout)
+            calls_rt['n'] += 1
+            if calls_rt['n'] == 1:
+                raise requests.exceptions.ReadTimeout('read timed out')
+            return _SedoOk()
+
+        with mock.patch.dict(os.environ, {
+            'SEDO_PARTNER_ID': 'p', 'SEDO_SIGN_KEY': 's',
+            'SEDO_USERNAME': 'u', 'SEDO_PASSWORD': 'pw', 'CRM_TEST_MODE': '1',
+        }), mock.patch('connectors.sedo.requests.get', side_effect=_fake_sedo_get), \
+             mock.patch('connectors.sedo.time.sleep') as sedo_sleep:
+            res_del = sedo.delete_domain('sedo-retry-test.com')
+        self.assertEqual(res_del.get('detail'), 'OK')
+        self.assertEqual(sedo_timeouts, [45, 45])
+        sedo_sleep.assert_not_called()
+
+        calls_ce = {'n': 0}
+
+        def _fake_sedo_conn_err(url, params=None, timeout=None):
+            calls_ce['n'] += 1
+            raise requests.exceptions.ConnectionError('connection reset')
+
+        with mock.patch.dict(os.environ, {
+            'SEDO_PARTNER_ID': 'p', 'SEDO_SIGN_KEY': 's',
+            'SEDO_USERNAME': 'u', 'SEDO_PASSWORD': 'pw', 'CRM_TEST_MODE': '1',
+        }), mock.patch('connectors.sedo.requests.get', side_effect=_fake_sedo_conn_err):
+            with self.assertRaises(requests.exceptions.ConnectionError):
+                sedo.delete_domain('sedo-fail-test.com')
+        self.assertEqual(calls_ce['n'], 2)
+
+        # 3. External Unstoppable & Atom Premium 7-day -> terminal 'manual:' (outbox cleared, mirrors kept)
+        did_ud = self._insert_domain(self.DOM_OUTBOX_UD, registrar='Porkbun', ns='curitiba.ns.porkbun.com')
+        did_at = self._insert_domain(self.DOM_OUTBOX_AT, registrar='Porkbun', ns='curitiba.ns.porkbun.com')
+
+        ud_ext = mock.MagicMock()
+        ud_ext.is_configured.return_value = True
+        ud_ext.get_domain_listing.side_effect = UnstoppableOutsideAccountError(
+            f'{self.DOM_OUTBOX_UD} is outside this account - external Unstoppable domain'
+        )
+
+        atom_7d = mock.MagicMock()
+        atom_7d.is_configured.return_value = True
+        atom_7d.remove_domain.side_effect = RuntimeError('Atom Premium 7-day removal notice required')
+
+        conn = crm.get_db()
+        try:
+            conn.execute("UPDATE domains SET marketplaces = 'unstoppable' WHERE id = ?", (did_ud,))
+            conn.execute("UPDATE domains SET marketplaces = 'atom' WHERE id = ?", (did_at,))
+            crm._enqueue_pending_delist(conn, did_ud, self.DOM_OUTBOX_UD, reason='sold_manual')
+            crm._enqueue_pending_delist(conn, did_at, self.DOM_OUTBOX_AT, reason='sold_manual')
+            conn.commit()
+
+            with mock.patch.object(crm, 'AFTERNIC', self._unconf()), \
+                 mock.patch.object(crm, 'SELLERHUB', self._unconf()), \
+                 mock.patch.object(crm, 'ATOM', self._unconf()), \
+                 mock.patch.object(crm, 'SEDO', self._unconf()), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', self._unconf()), \
+                 mock.patch.object(crm, 'UD_MARKET', ud_ext), \
+                 mock.patch.object(crm, 'PURELYMAIL', self._unconf()), \
+                 mock.patch.object(crm, 'CLOUDFLARE', self._unconf()):
+                rep_ud = crm._finalize_or_retry_delist(conn, did_ud, self.DOM_OUTBOX_UD, reason='sold_manual')
+
+            with mock.patch.object(crm, 'AFTERNIC', self._unconf()), \
+                 mock.patch.object(crm, 'SELLERHUB', self._unconf()), \
+                 mock.patch.object(crm, 'ATOM', atom_7d), \
+                 mock.patch.object(crm, 'SEDO', self._unconf()), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', self._unconf()), \
+                 mock.patch.object(crm, 'UD_MARKET', self._unconf()), \
+                 mock.patch.object(crm, 'PURELYMAIL', self._unconf()), \
+                 mock.patch.object(crm, 'CLOUDFLARE', self._unconf()):
+                rep_at = crm._finalize_or_retry_delist(conn, did_at, self.DOM_OUTBOX_AT, reason='sold_manual')
+
+            self.assertFalse(rep_ud['pending_retry'], rep_ud)
+            self.assertTrue(str(rep_ud['external'].get('unstoppable', '')).startswith('manual:'), rep_ud)
+            self.assertFalse(rep_at['pending_retry'], rep_at)
+            self.assertTrue(str(rep_at['external'].get('atom', '')).startswith('manual:'), rep_at)
+            self.assertIsNone(conn.execute("SELECT 1 FROM pending_delistings WHERE domain_id = ?", (did_ud,)).fetchone())
+            self.assertIsNone(conn.execute("SELECT 1 FROM pending_delistings WHERE domain_id = ?", (did_at,)).fetchone())
+            self.assertEqual(conn.execute("SELECT marketplaces FROM domains WHERE id = ?", (did_ud,)).fetchone()[0], 'unstoppable')
+            self.assertEqual(conn.execute("SELECT marketplaces FROM domains WHERE id = ?", (did_at,)).fetchone()[0], 'atom')
+        finally:
+            conn.close()
+
+    def test_invariants_245_routes_37_tables_golden_schema_and_env_example(self):
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+
+        import services.db_restore as dr
+        golden = dr.get_golden_schema(force=True)
+        self.assertEqual(len(golden['tables']), 37)
+        self.assertIn('last_error', golden['tables'].get('purelymail_sync', []))
+
+        with open(os.path.join(ROOT, '.env.example'), encoding='utf-8') as f:
+            env_ex = f.read()
+        for tok in ('CAPROVER_URL=', 'CAPROVER_PASSWORD=', 'CAPROVER_LANDER_APP=domain-lander-engine'):
+            self.assertIn(tok, env_ex)
+
+        for rel in (
+            'connectors/caprover.py', 'connectors/registrars.py', 'connectors/sedo.py',
+        ):
+            with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
+                txt = f.read()
+            self.assertTrue(txt.isascii(), f'Non-ASCII detected in {rel}')
+
+        # Also verify our new symbols/sections in app.py, blueprints/settings.py, and services/config_store.py are pure ASCII.
+        with open(os.path.join(ROOT, 'app.py'), encoding='utf-8') as f:
+            app_txt = f.read()
+        for fn_start, fn_end in (
+            ('def _is_parking_or_foreign_ns', 'def _ensure_schema'),
+            ('def _maybe_detach_caprover_for_domain', 'def _apply_sales_lander_v2'),
+            ('def job_daily_truth_sync', '# ============ WATCHLIST'),
+        ):
+            s = app_txt.index(fn_start)
+            e = app_txt.index(fn_end, s)
+            self.assertTrue(app_txt[s:e].isascii(), f'Non-ASCII detected in app.py section {fn_start}')
+
+    def test_lander_v3_2_ui_contract_caprover_card_modals_feedback_and_docs(self):
+        """LANDER-V3-2: CapRover v2 (Sovereign SSL) Settings card, Tab 3
+        NS auto-heal / CapRover step feedback, and how-it-works ASCII docs."""
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-settings.js'), encoding='utf-8') as f:
+            set_js = f.read()
+        self.assertIn('key: "caprover"', set_js)
+        self.assertIn('CapRover v2 (Sovereign SSL)', set_js)
+        self.assertRegex(set_js, r'\{ key: "caprover"[^\n]*category: "infra" \}')
+        self.assertIn('caprover: ["CAPROVER_URL", "CAPROVER_PASSWORD", "CAPROVER_LANDER_APP"]', set_js)
+        # Generic existing endpoints are reused (no new route)
+        self.assertIn('/api/settings/config', set_js)
+        self.assertIn('/api/settings/probe/', set_js)
+
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-modals.js'), encoding='utf-8') as f:
+            mod_js = f.read()
+        for tok in (
+            'ns_auto_heal', 'restore_base_ns', 'ud_default_ns_autoheal',
+            'ns_autoheal_guard', 'caprover_attach', 'caprover_ssl',
+            'caprover_detach', 'ssl_pending', 'SSL pending',
+            'escapeHtml(stepLabel)', 'escapeHtml(String(st.detail))',
+        ):
+            self.assertIn(tok, mod_js, f'missing Tab 3 feedback token: {tok}')
+
+        with open(os.path.join(ROOT, 'templates', 'how_it_works.html'), encoding='utf-8') as f:
+            hiw = f.read()
+        self.assertTrue(hiw.isascii(), 'how_it_works.html must remain pure ASCII')
+        for tok in (
+            'CapRover v2 (Sovereign SSL) Connector',
+            'CAPROVER_URL', 'CAPROVER_PASSWORD', 'CAPROVER_LANDER_APP',
+            '/api/settings/probe/caprover', 'caprover_attach', 'caprover_ssl',
+            'caprover_detach', 'ssl_pending',
+            'Parking / Foreign NS Auto-Heal (6 Registrars)',
+            'blocked_ns_locked', 'restore_base_ns', 'ud_default_ns_autoheal',
+            'ns_autoheal_guard', 'base_nameservers', 'ud_dns_nameservers_set_default',
+        ):
+            self.assertIn(tok, hiw, f'missing how_it_works token: {tok}')
+
+        # Invariants preserved: 245 routes, 37 tables
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'lv32_schema.db')
+            conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(conn)
+                tbls = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                conn.close()
+
+
+class TestDynadotResetSpaceshipDiagAndBrandUpload(unittest.TestCase):
+    """FIX-DYNA-SPACESHIP-BRAND-UPLOAD:
+    1. Dynadot reset_nameservers_to_default / set_nameservers(dyna-ns.net) via set_clear_domain_setting + set_dns2 (never set_ns).
+    2. Honest DNS unresolved vs SSRF diagnostics and Spaceship SellerHub SSL warnings.
+    3. Direct image upload (PNG/JPEG/WEBP/ICO), SVG/magic/size rejections, lander rendering, and /favicon.ico serving.
+    """
+
+    def test_dynadot_reset_ns_clears_ns_rewrites_dns_and_never_calls_set_ns(self):
+        from connectors.registrars import DynadotAdapter, is_dynadot_default_nameservers
+
+        self.assertTrue(is_dynadot_default_nameservers(['NS1.DYNA-NS.NET.', 'ns2.dyna-ns.net']))
+        self.assertFalse(is_dynadot_default_nameservers(['ns1.bodis.com', 'ns2.bodis.com']))
+        self.assertFalse(is_dynadot_default_nameservers([]))
+
+        dy = DynadotAdapter()
+
+        # Case 1: Foreign NS + existing DNS records -> set_clear_domain_setting + set_dns2 (never set_ns)
+        calls_1 = []
+
+        def _fake_1(cmd, params=None, timeout=15):
+            calls_1.append((cmd, dict(params or {})))
+            if cmd == 'domain_info':
+                return {'DomainInfoResponse': {'DomainInfo': {
+                    'NameServerSettings': {'NameServers': [{'ServerName': 'ns1.bodis.com'}, {'ServerName': 'ns2.bodis.com'}]},
+                }}}
+            if cmd == 'set_clear_domain_setting':
+                return {'SetClearDomainSettingResponse': {'Status': 'success'}}
+            if cmd == 'get_dns':
+                return {'GetDnsResponse': {'GetDns': {
+                    'MainRecords': [{'RecordType': 'TXT', 'Value': 'afternic-verify'}],
+                    'Subdomains': [{'Subhost': 'www', 'RecordType': 'CNAME', 'Value': 'target.example'}],
+                }}}
+            if cmd == 'set_dns2':
+                return {'SetDnsResponse': {'Status': 'success'}}
+            raise AssertionError(f'Unexpected command: {cmd}')
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-k'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_1):
+            res_1 = dy.set_nameservers('pimcenter.com', ['NS1.DYNA-NS.NET.', 'ns2.dyna-ns.net'])
+        self.assertTrue(res_1['success'])
+        self.assertTrue(res_1['cleared_nameservers'])
+        self.assertEqual(res_1['records_rewritten'], 2)
+        self.assertNotIn('set_ns', [c[0] for c in calls_1])
+        self.assertIn(('set_clear_domain_setting', {'domain': 'pimcenter.com', 'service': 'nameservers'}), calls_1)
+        dns2_1 = [p for c, p in calls_1 if c == 'set_dns2'][0]
+        self.assertNotIn('add_dns_to_current_setting', dns2_1)
+        self.assertEqual(dns2_1['main_record_type0'], 'txt')
+        self.assertEqual(dns2_1['subdomain0'], 'www')
+
+        # Case 2: Already on dyna-ns.net + empty DNS records -> skip set_clear_domain_setting and set_dns2
+        calls_2 = []
+
+        def _fake_2(cmd, params=None, timeout=15):
+            calls_2.append((cmd, dict(params or {})))
+            if cmd == 'domain_info':
+                return {'DomainInfoResponse': {'DomainInfo': {
+                    'NameServerSettings': {'NameServers': [{'ServerName': 'ns1.dyna-ns.net'}, {'ServerName': 'ns2.dyna-ns.net'}]},
+                }}}
+            if cmd == 'get_dns':
+                return {'GetDnsResponse': {'GetDns': {'MainRecords': [], 'Subdomains': []}}}
+            raise AssertionError(f'Unexpected command: {cmd}')
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-k'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_2):
+            res_2 = dy.reset_nameservers_to_default('pimcenter.com')
+        self.assertTrue(res_2['success'])
+        self.assertFalse(res_2['cleared_nameservers'])
+        self.assertEqual(res_2['records_rewritten'], 0)
+        self.assertEqual([c[0] for c in calls_2], ['domain_info', 'get_dns'])
+
+        # Case 3: Custom external NS -> still calls set_ns
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-k'}), \
+             mock.patch.object(dy, '_call_api3', return_value={'SetNsResponse': {'Status': 'success'}}) as m_custom:
+            res_3 = dy.set_nameservers('pimcenter.com', ['ns1.afternic.com', 'ns2.afternic.com'])
+        self.assertTrue(res_3['success'])
+        m_custom.assert_called_once_with(
+            'set_ns',
+            {'domain': 'pimcenter.com', 'ns0': 'ns1.afternic.com', 'ns1': 'ns2.afternic.com'},
+            timeout=15,
+        )
+
+    def test_probe_dns_unresolved_vs_real_ssrf_and_spaceship_ssl_diagnostics(self):
+        import socket
+        from http.client import RemoteDisconnected
+
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'diag.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tc.execute(
+                    "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                    "VALUES ('pimcenter.com', 'com', 'Dynadot', 'Actif', 'afternic', 'ns1.dyna-ns.net,ns2.dyna-ns.net')"
+                )
+                tc.execute(
+                    "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                    "VALUES ('labsaw.com', 'com', 'Spaceship', 'Actif', 'spaceship', 'launch1.spaceship.net,launch2.spaceship.net')"
+                )
+                tc.execute(
+                    "INSERT INTO sellerhub_sync (domain_name, status, bin_price, bin_price_enabled, last_synced_at) "
+                    "VALUES ('labsaw.com', 'verifying', 1500, 1, '2026-12-21T00:00:00')"
+                )
+                tc.commit()
+            finally:
+                tc.close()
+
+            saved_db = crm.DB_PATH
+            crm.DB_PATH = tdb
+            try:
+                client = make_authed_client()
+
+                # 1. DNS gaierror -> honest unresolved DNS diagnostic (not SSRF message)
+                with mock.patch('socket.getaddrinfo', side_effect=socket.gaierror(-2, 'Name or service not known')), \
+                     mock.patch('blueprints.portfolio.requests.get') as m_get:
+                    r_gai = client.post(
+                        '/api/domain/pimcenter.com/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'afternic'},
+                    )
+                self.assertEqual(r_gai.status_code, 200)
+                j_gai = r_gai.get_json()
+                self.assertEqual(j_gai['verdict'], 'error')
+                self.assertEqual(
+                    j_gai['error'],
+                    'DNS does not resolve yet for pimcenter.com (no A/AAAA record at apex)',
+                )
+                m_get.assert_not_called()
+
+                # 2. Empty getaddrinfo -> honest unresolved DNS diagnostic
+                with mock.patch('socket.getaddrinfo', return_value=[]):
+                    r_emp = client.post(
+                        '/api/domain/pimcenter.com/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'afternic'},
+                    )
+                self.assertEqual(
+                    r_emp.get_json()['error'],
+                    'DNS does not resolve yet for pimcenter.com (no A/AAAA record at apex)',
+                )
+
+                # 3. Private/loopback/metadata IP resolution -> strict SSRF message
+                for priv_ip in ('127.0.0.1', '169.254.169.254'):
+                    fake_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (priv_ip, 0))]
+                    with mock.patch('socket.getaddrinfo', return_value=fake_info):
+                        r_priv = client.post(
+                            '/api/domain/pimcenter.com/test_sales_lander',
+                            headers=hdrs(),
+                            json={'lander': 'afternic'},
+                        )
+                    self.assertEqual(r_priv.get_json()['error'], 'Blocked redirect to non-public target')
+
+                # 4. Spaceship probe RemoteDisconnected / TLSV1_ALERT_INTERNAL_ERROR -> explicit SellerHub SSL warning
+                pub_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('15.197.162.184', 0))]
+                for exc in (
+                    requests.exceptions.ConnectionError(RemoteDisconnected('Remote end closed connection without response')),
+                    requests.exceptions.SSLError('TLSV1_ALERT_INTERNAL_ERROR'),
+                ):
+                    with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                         mock.patch('blueprints.portfolio.requests.get', side_effect=exc):
+                        r_sp = client.post(
+                            '/api/domain/labsaw.com/test_sales_lander',
+                            headers=hdrs(),
+                            json={'lander': 'spaceship'},
+                        )
+                    j_sp = r_sp.get_json()
+                    self.assertEqual(j_sp['verdict'], 'error')
+                    self.assertTrue(j_sp.get('warning'))
+                    self.assertIn('onsale', j_sp['warning'])
+                    self.assertIn('verifying', j_sp['warning'])
+
+                # 5. _apply_sales_lander_v2 emits sellerhub_ssl_warning when status != onsale, omits when onsale
+                c_app = crm.get_db()
+                try:
+                    dom_row = dict(c_app.execute("SELECT * FROM domains WHERE domain_name = 'labsaw.com'").fetchone())
+                    with mock.patch.object(crm.SELLERHUB, 'is_configured', return_value=False):
+                        res_warn = crm._apply_sales_lander_v2(c_app, dom_row, 'spaceship')
+                    self.assertTrue(res_warn['ok'])
+                    self.assertIn('onsale', res_warn.get('warning', ''))
+                    self.assertIn('sellerhub_ssl_warning', [s['step'] for s in res_warn['steps']])
+
+                    c_app.execute("UPDATE sellerhub_sync SET status = 'onsale' WHERE domain_name = 'labsaw.com'")
+                    c_app.commit()
+                    with mock.patch.object(crm.SELLERHUB, 'is_configured', return_value=False):
+                        res_ok = crm._apply_sales_lander_v2(c_app, dom_row, 'spaceship')
+                    self.assertTrue(res_ok['ok'])
+                    self.assertFalse(res_ok.get('warning'))
+                    self.assertNotIn('sellerhub_ssl_warning', [s['step'] for s in res_ok['steps']])
+                finally:
+                    c_app.close()
+            finally:
+                crm.DB_PATH = saved_db
+
+    def test_white_label_direct_image_upload_validation_rendering_and_favicon(self):
+        import base64
+        import io
+        from services import redirect_engine as re_mod
+
+        png_bytes = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4'
+        jpeg_bytes = b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9'
+        webp_bytes = b'RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00'
+        ico_bytes = b'\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00\x20\x00\x00\x00\x00\x00\x16\x00\x00\x00'
+
+        def _uri(mime, raw):
+            return 'data:%s;base64,%s' % (mime, base64.b64encode(raw).decode('ascii'))
+
+        png_uri = _uri('image/png', png_bytes)
+        jpeg_uri = _uri('image/jpeg', jpeg_bytes)
+        webp_uri = _uri('image/webp', webp_bytes)
+        ico_uri = _uri('image/x-icon', ico_bytes)
+        ico_ms_uri = _uri('image/vnd.microsoft.icon', ico_bytes)
+        svg_uri = _uri('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+        spoof_png_uri = _uri('image/png', b'<script>alert(1)</script>')
+        oversized_logo_uri = _uri('image/png', png_bytes[:8] + (b'\x00' * (256 * 1024)))
+        oversized_fav_uri = _uri('image/png', png_bytes[:8] + (b'\x00' * (128 * 1024)))
+
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'wl_upload.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tc.execute(
+                    "INSERT INTO domains (domain_name, display_name, tld, status, dns_provider, sales_lander, buy_now_price) "
+                    "VALUES ('brand-test.example', 'Brand-Test.example', 'example', 'Actif', 'Dynadot', 'sovereign', 1900)"
+                )
+                tc.commit()
+            finally:
+                tc.close()
+
+            saved_db = crm.DB_PATH
+            crm.DB_PATH = tdb
+            try:
+                client = make_authed_client()
+
+                # 1. Reject SVG data URI, spoofed magic bytes, and oversized logo/favicon payloads with 400 JSON
+                for bad_payload in (
+                    {'logo_url': svg_uri},
+                    {'favicon_url': svg_uri},
+                    {'logo_url': spoof_png_uri},
+                    {'favicon_url': spoof_png_uri},
+                    {'logo_url': oversized_logo_uri},
+                    {'favicon_url': oversized_fav_uri},
+                ):
+                    r_bad = client.post('/api/white_label', headers=hdrs(), json=bad_payload)
+                    self.assertEqual(r_bad.status_code, 400, f'Expected 400 for {list(bad_payload.keys())}')
+                    j_bad = r_bad.get_json()
+                    self.assertFalse(j_bad.get('success', True))
+                    self.assertTrue(j_bad.get('error'))
+
+                # 2. Accept all valid raster/icon formats + https URL
+                for ok_logo in (png_uri, jpeg_uri, webp_uri, 'https://cdn.example.com/logo.png'):
+                    r_ok = client.post('/api/white_label', headers=hdrs(), json={'logo_url': ok_logo})
+                    self.assertEqual(r_ok.status_code, 200)
+                for ok_fav in (ico_uri, ico_ms_uri, png_uri):
+                    r_ok = client.post('/api/white_label', headers=hdrs(), json={'favicon_url': ok_fav})
+                    self.assertEqual(r_ok.status_code, 200)
+
+                r_save = client.post(
+                    '/api/white_label',
+                    headers=hdrs(),
+                    json={'brand_name': 'Upload Brand', 'logo_url': png_uri, 'favicon_url': png_uri},
+                )
+                self.assertEqual(r_save.status_code, 200)
+                r_get = client.get('/api/white_label')
+                self.assertEqual(r_get.status_code, 200)
+                s_get = r_get.get_json()['settings']
+                self.assertEqual(s_get['logo_url'], png_uri)
+                self.assertEqual(s_get['favicon_url'], png_uri)
+
+                # 3. Render /lander/<domain> and /lander with uploaded PNG logo & favicon (pure ASCII)
+                r_ld = client.get('/lander/brand-test.example')
+                self.assertEqual(r_ld.status_code, 200)
+                ld_html = r_ld.get_data(as_text=True)
+                self.assertTrue(ld_html.isascii())
+                self.assertIn('<img class="logo" src="' + png_uri + '"', ld_html)
+                self.assertIn('<link rel="icon" type="image/png" href="' + png_uri + '">', ld_html)
+
+                r_sf = client.get('/lander')
+                self.assertEqual(r_sf.status_code, 200)
+                sf_html = r_sf.get_data(as_text=True)
+                self.assertTrue(sf_html.isascii())
+                self.assertIn('<img class="logo" src="' + png_uri + '"', sf_html)
+                self.assertIn('<link rel="icon" type="image/png" href="' + png_uri + '">', sf_html)
+
+                # og:image MUST remain http(s)-only (data URIs ignored)
+                head_data_og = re_mod._page_head(
+                    'Title', 'Desc', 'https://brand-test.example/', '#10b981', png_uri,
+                    {'white_label_brand_name': 'Upload Brand'}, og_image=png_uri,
+                )
+                self.assertNotIn('property="og:image"', head_data_og)
+                head_http_og = re_mod._page_head(
+                    'Title', 'Desc', 'https://brand-test.example/', '#10b981', png_uri,
+                    {'white_label_brand_name': 'Upload Brand'}, og_image='https://cdn.example.com/og.png',
+                )
+                self.assertIn('<meta property="og:image" content="https://cdn.example.com/og.png">', head_http_og)
+
+                # _safe_brand_asset_url guards
+                self.assertEqual(re_mod._safe_brand_asset_url(png_uri), png_uri)
+                self.assertEqual(re_mod._safe_brand_asset_url(svg_uri), '')
+                self.assertEqual(re_mod._safe_brand_asset_url(spoof_png_uri), '')
+
+                # 4. GET/HEAD /favicon.ico serves decoded uploaded bytes + real Content-Type + max-age=300
+                def _dispatch_fav(is_head=False):
+                    h = re_mod.RedirectHttpRequestHandler.__new__(re_mod.RedirectHttpRequestHandler)
+                    h.client_address = ('127.0.0.1', 12345)
+                    h.request_version = 'HTTP/1.1'
+                    h.command = 'HEAD' if is_head else 'GET'
+                    h.requestline = f'{h.command} /favicon.ico HTTP/1.1'
+                    h.path = '/favicon.ico'
+                    h.headers = {'Host': 'brand-test.example'}
+                    h.connection = None
+                    h.wfile = io.BytesIO()
+                    if is_head:
+                        h.do_HEAD()
+                    else:
+                        h.do_GET()
+                    raw = h.wfile.getvalue()
+                    head_b, _, body_b = raw.partition(b'\r\n\r\n')
+                    return head_b.decode('ascii', 'replace'), body_b
+
+                with re_mod.CACHE_LOCK:
+                    old_cache = dict(re_mod.ROUTING_CACHE)
+                    old_branding = dict(re_mod.CURRENT_BRANDING)
+                    re_mod.ROUTING_CACHE = {'brand-test.example': {'mode': 'lander', 'domain': 'brand-test.example', 'price': 1900.0}}
+                    re_mod.CURRENT_BRANDING = {
+                        'white_label_brand_name': 'Upload Brand',
+                        'white_label_accent_color': '#10b981',
+                        'white_label_favicon_url': png_uri,
+                    }
+                try:
+                    h_get, b_get = _dispatch_fav(is_head=False)
+                    self.assertIn('200', h_get.splitlines()[0])
+                    self.assertIn('Content-Type: image/png', h_get)
+                    self.assertIn('Cache-Control: public, max-age=300', h_get)
+                    self.assertIn(f'Content-Length: {len(png_bytes)}', h_get)
+                    self.assertEqual(b_get, png_bytes)
+
+                    h_head, b_head = _dispatch_fav(is_head=True)
+                    self.assertIn('200', h_head.splitlines()[0])
+                    self.assertIn('Content-Type: image/png', h_head)
+                    self.assertIn('Cache-Control: public, max-age=300', h_head)
+                    self.assertIn(f'Content-Length: {len(png_bytes)}', h_head)
+                    self.assertEqual(b_head, b'')
+                finally:
+                    with re_mod.CACHE_LOCK:
+                        re_mod.ROUTING_CACHE = old_cache
+                        re_mod.CURRENT_BRANDING = old_branding
+            finally:
+                crm.DB_PATH = saved_db
+
+    def test_brand_upload_ui_contract_and_invariants(self):
+        with open(os.path.join(ROOT, 'templates', 'partials', '_tab_settings.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-settings.js'), encoding='utf-8') as f:
+            js = f.read()
+
+        wl_sec = tpl[tpl.index('for="wl-logo-url"'):tpl.index('for="wl-accent-color"')]
+        self.assertTrue(wl_sec.isascii(), 'White-Label upload controls in _tab_settings.html must remain pure ASCII')
+        wl_js_sec = js[js.index('var WL_UPLOADED_ASSETS'):js.index('window.openLanderStorefrontPreview')]
+        self.assertTrue(wl_js_sec.isascii(), 'White-Label upload handlers in domainhub-settings.js must remain pure ASCII')
+        for tok in (
+            'id="wl-logo-file"', 'for="wl-logo-file"', 'id="wl-logo-remove"', 'id="wl-logo-preview"',
+            'id="wl-favicon-file"', 'for="wl-favicon-file"', 'id="wl-favicon-remove"', 'id="wl-favicon-preview"',
+        ):
+            self.assertIn(tok, tpl)
+        for tok in ('WL_UPLOADED_ASSETS', 'clearWhiteLabelAsset', 'bindWlAssetInputs', 'image/svg+xml'):
+            self.assertIn(tok, js)
+
+        # Preserve 245 routes, 37 tables, and A11y 0/0/0/0
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv.db')
+            conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(conn)
+                tbls = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                conn.close()
+
+        gate = TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        )
+        gate.test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+class TestDiagnosticEngineV2AllScenarios(unittest.TestCase):
+    """DIAGNOSTIC-ENGINE-V2:
+    Covers honest dual-protocol HTTPS+HTTP probing, CapRover misconfig signatures,
+    PurelyMail conflict_other_account diagnostic, XSS-safe UI diagnostic card,
+    and 245 routes / 37 tables / A11y 0/0/0/0 invariants.
+    """
+
+    def _seed_diag_db(self, tdb):
+        conn = sqlite3.connect(tdb)
+        try:
+            crm._ensure_schema(conn)
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                ('white_label_storefront_domain', 'store.brand.example'),
+            )
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                "VALUES ('spaceship-ssl.example', 'example', 'Spaceship', 'Actif', 'spaceship', 'launch1.spaceship.net,launch2.spaceship.net')"
+            )
+            conn.execute(
+                "INSERT INTO sellerhub_sync (domain_name, status, bin_price, bin_price_enabled, last_synced_at) "
+                "VALUES ('spaceship-ssl.example', 'verifying', 1200, 1, '2026-12-21T00:00:00')"
+            )
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                "VALUES ('sovereign-live.example', 'example', 'Dynadot', 'Actif', 'sovereign', 'ns1.dyna-ns.net,ns2.dyna-ns.net')"
+            )
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                "VALUES ('namecheap-fwd.example', 'example', 'Namecheap', 'Actif', 'afternic', 'dns1.registrar-servers.com,dns2.registrar-servers.com')"
+            )
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                "VALUES ('godaddy-fwd.example', 'example', 'GoDaddy', 'Actif', 'afternic', 'ns01.domaincontrol.com,ns02.domaincontrol.com')"
+            )
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, sales_lander, current_nameservers) "
+                "VALUES ('pimcenter.com', 'com', 'Dynadot', 'Actif', 'afternic', 'ns1.dyna-ns.net,ns2.dyna-ns.net')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_dual_protocol_probe_all_scenarios(self):
+        import socket
+        from http.client import RemoteDisconnected
+
+        pub_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))]
+
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'diag_v2.db')
+            self._seed_diag_db(tdb)
+            saved_db = crm.DB_PATH
+            crm.DB_PATH = tdb
+            try:
+                client = make_authed_client()
+
+                # (a) Spaceship HTTP 200 + HTTPS SSLError -> ssl_pending (NEVER ok / COMPLIANT)
+                def _fake_sp_ssl(url, **kw):
+                    if url.startswith('https://'):
+                        raise requests.exceptions.SSLError('TLSV1_ALERT_INTERNAL_ERROR (ERR_SSL_PROTOCOL_ERROR)')
+                    return SimpleNamespace(
+                        status_code=200,
+                        url='http://spaceship-ssl.example/',
+                        headers={'Server': 'Spaceship'},
+                        text='<html>Spaceship SellerHub Lander</html>',
+                        close=lambda: None,
+                    )
+
+                with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                     mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_sp_ssl):
+                    r_a = client.post(
+                        '/api/domain/spaceship-ssl.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'spaceship'},
+                    )
+                self.assertEqual(r_a.status_code, 200)
+                j_a = r_a.get_json()
+                self.assertEqual(j_a['verdict'], 'ssl_pending')
+                self.assertFalse(j_a['ok'])
+                self.assertFalse(j_a['https_ok'])
+                self.assertTrue(j_a['http_ok'])
+                self.assertNotIn('COMPLIANT', str(j_a.get('message') or ''))
+                self.assertEqual(j_a['diagnosis']['code'], 'ssl_pending')
+                self.assertEqual(j_a['diagnosis']['severity'], 'warning')
+                self.assertIn('hsts', j_a['diagnosis']['cause'].lower())
+                self.assertIn('sovereign', ' '.join(j_a['diagnosis']['recommended_actions']).lower())
+                self.assertIn('wait', ' '.join(j_a['diagnosis']['recommended_actions']).lower())
+
+                # (b) Valid HTTPS 200 on Sovereign Lander -> ok / COMPLIANT
+                def _fake_https_ok(url, **kw):
+                    return SimpleNamespace(
+                        status_code=200,
+                        url=url,
+                        headers={'X-Served-By': 'DomainHub-Sovereign-Lander'},
+                        text='<html><body>sovereign-live.example - For Sale</body></html>',
+                        close=lambda: None,
+                    )
+
+                with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                     mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_https_ok):
+                    r_b = client.post(
+                        '/api/domain/sovereign-live.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'sovereign'},
+                    )
+                self.assertEqual(r_b.status_code, 200)
+                j_b = r_b.get_json()
+                self.assertEqual(j_b['verdict'], 'ok')
+                self.assertTrue(j_b['ok'])
+                self.assertTrue(j_b['https_ok'])
+                self.assertEqual(j_b['diagnosis']['code'], 'ok')
+                self.assertEqual(j_b['diagnosis']['severity'], 'ok')
+
+                # (c) CapRover default "Nothing here yet :/" -> caprover_unattached
+                def _fake_cap_unattached(url, **kw):
+                    return SimpleNamespace(
+                        status_code=200,
+                        url=url,
+                        headers={'Server': 'nginx'},
+                        text='<html><body>Nothing here yet :/</body></html>',
+                        close=lambda: None,
+                    )
+
+                with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                     mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_cap_unattached):
+                    r_c = client.post(
+                        '/api/domain/sovereign-live.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'sovereign'},
+                    )
+                j_c = r_c.get_json()
+                self.assertEqual(j_c['verdict'], 'caprover_unattached')
+                self.assertFalse(j_c['ok'])
+                self.assertFalse(j_c['https_ok'])
+                self.assertEqual(j_c['diagnosis']['code'], 'caprover_unattached')
+                self.assertEqual(j_c['diagnosis']['severity'], 'error')
+                self.assertIn('caprover app 2', ' '.join(j_c['diagnosis']['recommended_actions']).lower())
+
+                # (d) CapRover redirect to white_label_storefront_domain -> caprover_redirect_misconfig
+                def _fake_cap_redirect(url, **kw):
+                    if 'store.brand.example' not in url:
+                        return SimpleNamespace(
+                            status_code=301,
+                            url=url,
+                            headers={'Location': 'https://store.brand.example/'},
+                            text='',
+                            close=lambda: None,
+                        )
+                    return SimpleNamespace(
+                        status_code=200,
+                        url='https://store.brand.example/',
+                        headers={'Server': 'nginx'},
+                        text='<html>Storefront</html>',
+                        close=lambda: None,
+                    )
+
+                with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                     mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_cap_redirect):
+                    r_d = client.post(
+                        '/api/domain/sovereign-live.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'sovereign'},
+                    )
+                j_d = r_d.get_json()
+                self.assertEqual(j_d['verdict'], 'caprover_redirect_misconfig')
+                self.assertFalse(j_d['ok'])
+                self.assertFalse(j_d['https_ok'])
+                self.assertEqual(j_d['diagnosis']['code'], 'caprover_redirect_misconfig')
+                self.assertEqual(j_d['diagnosis']['severity'], 'error')
+                self.assertIn('redirect all domains to', ' '.join(j_d['diagnosis']['recommended_actions']).lower())
+
+                # (e) HTTP-only registrar forwarding on Namecheap & GoDaddy -> http_only
+                for dom_http_only in ('namecheap-fwd.example', 'godaddy-fwd.example'):
+                    def _fake_http_only(url, dom=dom_http_only, **kw):
+                        if 'afternic.com' not in url and url.startswith('https://'):
+                            raise requests.exceptions.SSLError('WRONG_VERSION_NUMBER')
+                        if 'afternic.com' not in url:
+                            return SimpleNamespace(
+                                status_code=301,
+                                url=url,
+                                headers={'Location': f'https://www.afternic.com/forsale/{dom}'},
+                                text='',
+                                close=lambda: None,
+                            )
+                        return SimpleNamespace(
+                            status_code=200,
+                            url=f'https://www.afternic.com/forsale/{dom}',
+                            headers={},
+                            text='<html>Afternic</html>',
+                            close=lambda: None,
+                        )
+
+                    with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                         mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_http_only):
+                        r_e = client.post(
+                            f'/api/domain/{dom_http_only}/test_sales_lander',
+                            headers=hdrs(),
+                            json={'lander': 'afternic'},
+                        )
+                    j_e = r_e.get_json()
+                    self.assertEqual(j_e['verdict'], 'http_only')
+                    self.assertFalse(j_e['ok'])
+                    self.assertFalse(j_e['https_ok'])
+                    self.assertTrue(j_e['http_ok'])
+                    self.assertEqual(j_e['diagnosis']['code'], 'http_only')
+                    self.assertEqual(j_e['diagnosis']['severity'], 'warning')
+
+                # (f) DNS apex missing + SSRF private + edge_rejected
+                with mock.patch('socket.getaddrinfo', return_value=[]), \
+                     mock.patch('blueprints.portfolio.requests.get') as m_no_net:
+                    r_f_dns = client.post(
+                        '/api/domain/sovereign-live.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'sovereign'},
+                    )
+                j_f_dns = r_f_dns.get_json()
+                m_no_net.assert_not_called()
+                self.assertEqual(j_f_dns['verdict'], 'error')
+                self.assertEqual(j_f_dns['diagnosis']['code'], 'dns_missing')
+                self.assertEqual(j_f_dns['error'], 'DNS does not resolve yet for sovereign-live.example (no A/AAAA record at apex)')
+
+                priv_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 0))]
+                with mock.patch('socket.getaddrinfo', return_value=priv_info), \
+                     mock.patch('blueprints.portfolio.requests.get') as m_no_ssrf:
+                    r_f_ssrf = client.post(
+                        '/api/domain/sovereign-live.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'sovereign'},
+                    )
+                j_f_ssrf = r_f_ssrf.get_json()
+                m_no_ssrf.assert_not_called()
+                self.assertEqual(j_f_ssrf['verdict'], 'error')
+                self.assertEqual(j_f_ssrf['diagnosis']['code'], 'ssrf_blocked')
+                self.assertEqual(j_f_ssrf['error'], 'Blocked redirect to non-public target')
+
+                with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+                     mock.patch(
+                         'blueprints.portfolio.requests.get',
+                         side_effect=requests.exceptions.ConnectionError(RemoteDisconnected('Remote end closed connection without response')),
+                     ):
+                    r_f_edge = client.post(
+                        '/api/domain/spaceship-ssl.example/test_sales_lander',
+                        headers=hdrs(),
+                        json={'lander': 'spaceship'},
+                    )
+                j_f_edge = r_f_edge.get_json()
+                self.assertEqual(j_f_edge['verdict'], 'error')
+                self.assertEqual(j_f_edge['diagnosis']['code'], 'edge_rejected')
+                self.assertTrue(j_f_edge.get('warning'))
+            finally:
+                crm.DB_PATH = saved_db
+
+    def test_purelymail_conflict_other_account_unit_and_enable(self):
+        from connectors.purelymail import PurelymailClient
+
+        # (g.1) Unit test PurelymailClient.add_domain when domain is absent from listDomains
+        # yet /addDomain returns "Domain already exists" (pimcenter.com scenario)
+        pm = PurelymailClient(api_token='pm-test-token')
+
+        def _fake_pm_req(endpoint, payload=None, timeout=20):
+            if endpoint == '/listDomains':
+                return {'domains': []}
+            if endpoint == '/addDomain':
+                raise RuntimeError('Purelymail [internalError]: Domain already exists')
+            raise AssertionError(f'Unexpected endpoint: {endpoint}')
+
+        with mock.patch.object(pm, '_request', side_effect=_fake_pm_req):
+            add_res = pm.add_domain('pimcenter.com')
+        self.assertFalse(add_res['added'])
+        self.assertEqual(add_res['status'], 'conflict_other_account')
+        self.assertTrue(add_res['conflict_other_account'])
+        self.assertEqual(add_res['error_code'], 'conflict_other_account')
+        self.assertIn('another PurelyMail account', add_res['detail'])
+        self.assertIn('https://purelymail.com/manage/domains', add_res['detail'])
+        self.assertIn('support@purelymail.com', add_res['detail'])
+        self.assertIn('purelymail_ownership_proof', add_res['detail'])
+        self.assertNotIn('waiting for dns propagation', add_res['detail'].lower())
+
+        # (g.2) Integration test _enable_purelymail_for_domain in isolated DB
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'pm_conflict.db')
+            self._seed_diag_db(tdb)
+            conn = sqlite3.connect(tdb)
+            conn.row_factory = sqlite3.Row
+            try:
+                dom_row = dict(conn.execute("SELECT * FROM domains WHERE domain_name = 'pimcenter.com'").fetchone())
+                fake_adapter = SimpleNamespace(
+                    is_configured=lambda: True,
+                    check_api_status=lambda: {'status': 'ok'},
+                    list_nameservers=lambda d: {'nameservers': ['ns1.dyna-ns.net', 'ns2.dyna-ns.net']},
+                    add_dns_record=lambda *a, **kw: {'ok': True},
+                )
+                with mock.patch.object(crm.PURELYMAIL, 'is_configured', return_value=True), \
+                     mock.patch.object(crm.PURELYMAIL, 'get_ownership_code', return_value='purelymail_ownership_proof=test123'), \
+                     mock.patch.object(crm.PURELYMAIL, 'add_domain', return_value=add_res), \
+                     mock.patch.object(crm.RegistrarManager, 'get_adapter', return_value=fake_adapter), \
+                     mock.patch.object(crm, 'audit_dns'):
+                    ok, steps, status_label, err_msg = crm._enable_purelymail_for_domain(
+                        conn, dom_row, ['inbox@example.com'], auto_restore_base=False
+                    )
+                self.assertTrue(ok)
+                self.assertIsNone(err_msg)
+                self.assertEqual(status_label, 'conflict_other_account')
+                pm_steps = [s for s in steps if s.get('step') == 'purelymail_domain']
+                self.assertEqual(len(pm_steps), 1)
+                self.assertEqual(pm_steps[0]['status'], 'conflict_other_account')
+                self.assertEqual(pm_steps[0].get('error_code'), 'conflict_other_account')
+                self.assertIn('https://purelymail.com/manage/domains', pm_steps[0]['detail'])
+                self.assertIn('support@purelymail.com', pm_steps[0]['detail'])
+                self.assertIn('purelymail_ownership_proof', pm_steps[0]['detail'])
+                self.assertNotIn('waiting for dns propagation', pm_steps[0]['detail'].lower())
+                db_st = conn.execute(
+                    "SELECT catchall_status FROM domains WHERE domain_name = 'pimcenter.com'"
+                ).fetchone()['catchall_status']
+                self.assertEqual(db_st, 'conflict_other_account')
+            finally:
+                conn.close()
+
+    def test_diagnostic_ui_card_contract_xss_and_invariants(self):
+        modals_path = os.path.join(ROOT, 'static', 'js', 'domainhub-modals.js')
+        with open(modals_path, encoding='utf-8') as f:
+            js = f.read()
+
+        card_start = js.index('function _fallbackLanderDiagnosis')
+        card_end = js.index('window.copyInspectDomainName = function ()')
+        card_block = js[card_start:card_end]
+        test_start = js.index('window.testSalesLanderFromModal = function ()')
+        test_end = js.index('window.applyDecisionFromModal = function ()')
+        test_block = js[test_start:test_end]
+
+        self.assertTrue(card_block.isascii(), 'Diagnostic card JS must remain pure ASCII')
+        self.assertTrue(test_block.isascii(), 'testSalesLanderFromModal must remain pure ASCII')
+        for tok in (
+            '_renderLanderDiagnosticCard',
+            'escapeHtml',
+            '"HTTPS"',
+            '"HTTP"',
+            '"DNS Apex"',
+            '<strong>Cause:</strong>',
+            '<strong>Recommended Actions:</strong>',
+            '<details',
+            'Technical details',
+            'technical_detail',
+            'recommended_actions',
+            'severity',
+            'headline',
+        ):
+            self.assertIn(tok, card_block)
+        self.assertIn('window._renderLanderDiagnosticCard(res)', test_block)
+
+        node = shutil.which('node')
+        if node:
+            node_script = (
+                "function escapeHtml(s) {\n"
+                "  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')"
+                ".replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n"
+                "}\n"
+                "var window = global;\n"
+                + card_block[:card_block.index('function _landerWatch(')] + "\n"
+                "var html = window._renderLanderDiagnosticCard({\n"
+                "  verdict: 'ssl_pending',\n"
+                "  https_ok: false,\n"
+                "  http_ok: true,\n"
+                "  dns_ips: ['93.184.216.34'],\n"
+                "  probes: { https: { responded: false, status: 0, chain: [] }, http: { responded: true, status: 200, chain: [] } },\n"
+                "  diagnosis: {\n"
+                "    code: 'ssl_pending',\n"
+                "    severity: 'warning',\n"
+                "    headline: '<script>alert(1)</script>SSL Pending',\n"
+                "    cause: '<img src=x onerror=alert(2)>Spaceship SSL issuing',\n"
+                "    recommended_actions: ['<b>Wait</b> or switch to Sovereign'],\n"
+                "    technical_detail: 'https=<svg onload=alert(3)>'\n"
+                "  }\n"
+                "});\n"
+                "if (html.indexOf('<script>') !== -1 || html.indexOf('<img ') !== -1 || html.indexOf('<svg ') !== -1) {\n"
+                "  console.error('XSS unescaped in diagnostic card'); process.exit(1);\n"
+                "}\n"
+                "if (html.indexOf('&lt;script&gt;') === -1 || html.indexOf('SSL PENDING') === -1 || html.indexOf('HTTPS:') === -1 || html.indexOf('DNS Apex:') === -1) {\n"
+                "  console.error('Missing expected diagnostic card tokens'); process.exit(1);\n"
+                "}\n"
+            )
+            proc = subprocess.run([node, '-e', node_script], capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+        # Invariants: 245 routes, 37 tables, A11y 0/0/0/0
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_v2.db')
+            conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(conn)
+                tbls = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                conn.close()
+
+        gate = TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        )
+        gate.test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+class TestMarketplaceCommissionsDiagnosticsAndPolicies(unittest.TestCase):
+    """Verifies updated SellerHub/Afternic/Atom commissions, For Sale Page toggle diagnostics,
+    Atom Premium 30-day notice (with legacy 7-day detection), Unstoppable permanent TXT warning
+    on ns_takeover, documentation parity, and standing 245/37/A11y invariants."""
+
+    DOM_SH = 'sh-diag-policy.example'
+    DOM_UD_NS = 'ud-ns-warn.example'
+    DOM_CLEAN_NS = 'clean-ns-nowarn.example'
+    DOM_ATOM_30D = 'atom-30d-policy.example'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'mp_policies.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_domain(self, domain_name, registrar='Porkbun', ns='curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com',
+                       marketplaces='', lander='', ns_locked=0):
+        tld = domain_name.rsplit('.', 1)[-1]
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, marketplaces, "
+                "sales_lander, ns_locked, catchall_status) "
+                "VALUES (?, ?, ?, 'Actif', ?, ?, ?, ?, 'Active')",
+                (domain_name, tld, registrar, ns, marketplaces, lander, int(ns_locked)),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_commission_notes_and_spaceship_for_sale_page_diagnostics(self):
+        sh_note = crm.SALES_LANDER_COMMISSION_NOTES['spaceship']
+        self.assertEqual(sh_note, '10% standard SellerHub commission (SafePay 3%).')
+        self.assertNotIn('5%', sh_note)
+
+        af_note = crm.SALES_LANDER_COMMISSION_NOTES['afternic']
+        self.assertIn('15% Basic / 20% Boost', af_note)
+        self.assertIn('25% Basic / 30% Boost', af_note)
+        self.assertIn('$15 min', af_note)
+        self.assertIn('5% Custom Checkout Links', af_note)
+        self.assertIn('-5/-10/-15 pts', af_note)
+        self.assertIn('20% Boost', crm.DNS_PRESETS['afternic']['name'])
+
+        at_note = crm.SALES_LANDER_COMMISSION_NOTES['atom']
+        self.assertIn('30-day', at_note)
+
+        # _append_spaceship_sellerhub_ssl_warning includes For Sale Page toggle + Sovereign alternative
+        self._insert_domain(self.DOM_SH, registrar='Spaceship', ns='launch1.spaceship.net,launch2.spaceship.net', lander='spaceship')
+        conn = crm.get_db()
+        try:
+            steps = []
+            warn = crm._append_spaceship_sellerhub_ssl_warning(conn.cursor(), self.DOM_SH, steps)
+            self.assertIn('For Sale Page', warn)
+            self.assertIn('REST v1', warn)
+            self.assertIn('marketplace_listing_update', warn)
+            self.assertIn('OAuth', warn)
+            self.assertIn('Sovereign Lander (VPS, White-Label)', warn)
+            self.assertIn('0%', warn)
+        finally:
+            conn.close()
+
+        # Live test_sales_lander diagnostics: ssl_pending and edge_rejected for Spaceship
+        import socket
+        from http.client import RemoteDisconnected
+        from types import SimpleNamespace
+        import requests
+
+        client = make_authed_client()
+        pub_info = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('44.232.173.249', 0))]
+
+        def _fake_ssl_pending(url, **kw):
+            if url.startswith('https://'):
+                raise requests.exceptions.SSLError('TLSV1_ALERT_INTERNAL_ERROR')
+            return SimpleNamespace(
+                status_code=200,
+                url=f'http://{self.DOM_SH}/',
+                headers={'Server': 'Spaceship'},
+                text='<html>SellerHub</html>',
+                close=lambda: None,
+            )
+
+        with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+             mock.patch('blueprints.portfolio.requests.get', side_effect=_fake_ssl_pending):
+            r_pend = client.post(
+                f'/api/domain/{self.DOM_SH}/test_sales_lander',
+                headers=hdrs(),
+                json={'lander': 'spaceship'},
+            )
+        self.assertEqual(r_pend.status_code, 200)
+        j_pend = r_pend.get_json()
+        self.assertEqual(j_pend['diagnosis']['code'], 'ssl_pending')
+        pend_blob = ' '.join([
+            j_pend.get('warning') or '',
+            j_pend['diagnosis'].get('cause') or '',
+            ' '.join(j_pend['diagnosis'].get('recommended_actions') or []),
+        ])
+        for tok in ('For Sale Page', 'REST v1', 'marketplace_listing_update', 'OAuth',
+                    'Sovereign Lander (VPS, White-Label)', '0%'):
+            self.assertIn(tok, pend_blob)
+
+        with mock.patch('socket.getaddrinfo', return_value=pub_info), \
+             mock.patch(
+                 'blueprints.portfolio.requests.get',
+                 side_effect=requests.exceptions.ConnectionError(RemoteDisconnected('Remote end closed connection without response')),
+             ):
+            r_edge = client.post(
+                f'/api/domain/{self.DOM_SH}/test_sales_lander',
+                headers=hdrs(),
+                json={'lander': 'spaceship'},
+            )
+        self.assertEqual(r_edge.status_code, 200)
+        j_edge = r_edge.get_json()
+        self.assertEqual(j_edge['diagnosis']['code'], 'edge_rejected')
+        edge_blob = ' '.join([
+            j_edge.get('warning') or '',
+            j_edge['diagnosis'].get('cause') or '',
+            ' '.join(j_edge['diagnosis'].get('recommended_actions') or []),
+        ])
+        for tok in ('For Sale Page', 'REST v1', 'marketplace_listing_update', 'OAuth',
+                    'Sovereign Lander (VPS, White-Label)', '0%'):
+            self.assertIn(tok, edge_blob)
+
+    def test_atom_30d_notice_unstoppable_txt_ns_takeover_docs_and_invariants(self):
+        # 1. Atom Premium cascade recognizes both legacy '7 days notice' and '30-day' API errors
+        did_at = self._insert_domain(self.DOM_ATOM_30D, marketplaces='atom')
+
+        class _Unconf:
+            def is_configured(self):
+                return False
+
+        class _Atom30:
+            def __init__(self, msg):
+                self._msg = msg
+
+            def is_configured(self):
+                return True
+
+            def remove_domain(self, name):
+                raise RuntimeError(self._msg)
+
+        for api_err in (
+            'Atom HTTP 400: premium domain, cannot be removed without a 7 days notice',
+            'Atom HTTP 400: premium domain requires 30-day removal notice',
+        ):
+            conn = crm.get_db()
+            try:
+                with mock.patch.object(crm, 'CLOUDFLARE', _Unconf()), \
+                     mock.patch.object(crm, 'AFTERNIC', _Unconf()), \
+                     mock.patch.object(crm, 'SELLERHUB', _Unconf()), \
+                     mock.patch.object(crm, 'ATOM', _Atom30(api_err)), \
+                     mock.patch.object(crm, 'SEDO', _Unconf()), \
+                     mock.patch.object(crm, 'HUB_DYNADOT', _Unconf()), \
+                     mock.patch.object(crm, 'UD_MARKET', _Unconf()), \
+                     mock.patch.object(crm, 'PURELYMAIL', _Unconf()):
+                    rep = crm._cascade_delist_everywhere(conn, did_at, self.DOM_ATOM_30D, reason='delist')
+                ext_at = str(rep['external'].get('atom', ''))
+                self.assertTrue(ext_at.startswith('manual: Premium domain'), ext_at)
+                self.assertIn('30-day', ext_at, ext_at)
+            finally:
+                conn.close()
+
+        # 2. Unstoppable permanent TXT warning on ns_takeover (helper + _apply_sales_lander_v2)
+        w_off = crm._build_catchall_disabled_warning(
+            self.DOM_CLEAN_NS, 'afternic', ['ns1.afternic.com', 'ns2.afternic.com'],
+            has_external_unstoppable=False,
+        )
+        w_on = crm._build_catchall_disabled_warning(
+            self.DOM_UD_NS, 'afternic', ['ns1.afternic.com', 'ns2.afternic.com'],
+            has_external_unstoppable=True,
+        )
+        self.assertNotIn('Unstoppable Domains warning', w_off)
+        self.assertIn('Unstoppable Domains warning', w_on)
+        self.assertIn('permanent', w_on)
+
+        self._insert_domain(self.DOM_UD_NS, registrar='Porkbun', marketplaces='unstoppable')
+        self._insert_domain(self.DOM_CLEAN_NS, registrar='Porkbun', marketplaces='afternic')
+        conn = crm.get_db()
+        try:
+            conn.execute(
+                "INSERT INTO ud_sync (domain_name, listing_id, listing_status, price, last_synced_at) "
+                "VALUES (?, 101, 'active', 999.0, '2026-01-01T00:00:00')",
+                (self.DOM_UD_NS,),
+            )
+            conn.commit()
+            dom_ud = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_UD_NS,)).fetchone())
+            dom_clean = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_CLEAN_NS,)).fetchone())
+
+            pb_ad = mock.MagicMock()
+            pb_ad.name = 'Porkbun'
+            del pb_ad.list_nameservers
+            pb_ad.is_configured.return_value = True
+            pb_ad.check_api_status.return_value = {'status': 'ok'}
+            pb_ad.get_domain_info.return_value = {'nameservers': ['curitiba.ns.porkbun.com']}
+            pb_ad.set_nameservers.return_value = {'success': True}
+
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_ad)), \
+                 mock.patch.object(crm, 'AFTERNIC', _Unconf()):
+                res_ud = crm._apply_sales_lander_v2(
+                    conn, dom_ud, 'afternic', strategy='ns_takeover', allow_ns_change=True
+                )
+                res_clean = crm._apply_sales_lander_v2(
+                    conn, dom_clean, 'afternic', strategy='ns_takeover', allow_ns_change=True
+                )
+            self.assertTrue(res_ud['ok'])
+            self.assertIn('Unstoppable Domains warning', res_ud['catchall_disabled_warning'])
+            self.assertIn('permanent', res_ud['catchall_disabled_warning'])
+            ca_steps_ud = [s['detail'] for s in res_ud['steps'] if s.get('step') == 'catchall_disabled_by_ns']
+            self.assertTrue(ca_steps_ud and 'Unstoppable' in ca_steps_ud[0])
+
+            self.assertTrue(res_clean['ok'])
+            self.assertNotIn('Unstoppable Domains warning', res_clean['catchall_disabled_warning'])
+        finally:
+            conn.close()
+
+        # 3. how_it_works.html pure ASCII + updated commission/policy documentation
+        with open(os.path.join(ROOT, 'templates', 'how_it_works.html'), encoding='utf-8') as f:
+            hiw = f.read()
+        self.assertTrue(hiw.isascii(), 'how_it_works.html must remain pure ASCII')
+        for tok in (
+            '10% standard SellerHub commission (SafePay 3%)',
+            'For Sale Page',
+            'marketplace_listing_update',
+            '20% Boost',
+            '30% Boost',
+            '30-day',
+            'verification TXT record must remain permanent',
+        ):
+            self.assertIn(tok, hiw)
+
+        # 4. Invariants: 245 routes, 37 SQL tables, A11y 0/0/0/0
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_mp_policies.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+        gate = TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        )
+        gate.test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+
+class TestSpecAuditP0Hardening(unittest.TestCase):
+    """Covers SPEC-HARDENING-P0 (P0-1 secret query masking, P0-2 high-frequency sales polling,
+    P0-3 Atom Premium exclusive NS lock & cascade skip, P0-4 Atom mutating GET no blind retry)
+    plus standing 245-route and 37-table invariants."""
+
+    DOM_PREM = 'atom-prem-lock.example'
+    DOM_DELIST = 'p0-delist-mask.example'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'p0_hardening.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_domain(self, domain_name, registrar='Namecheap',
+                       ns='ns1.atom.com,ns2.atom.com',
+                       base_ns='dns1.registrar-servers.com,dns2.registrar-servers.com',
+                       marketplaces='atom', lander='atom'):
+        tld = domain_name.rsplit('.', 1)[-1]
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "base_nameservers, marketplaces, sales_lander, ns_locked, catchall_status) "
+                "VALUES (?, ?, ?, 'Actif', ?, ?, ?, ?, 0, 'Active')",
+                (domain_name, tld, registrar, ns, base_ns, marketplaces, lander),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_p0_1_secret_query_param_masking_everywhere(self):
+        # 1. _mask_log_secrets handles both strings and Exception instances, masks secrets, preserves safe params
+        sample_url = (
+            "GET https://api.namecheap.com/xml.response?ApiUser=u1&ApiKey=nc_secret_123"
+            "&UserName=u1&ClientIp=1.2.3.4&Command=namecheap.domains.getInfo&DomainName=example.com"
+        )
+        masked_nc = crm._mask_log_secrets(RuntimeError(sample_url))
+        self.assertNotIn('nc_secret_123', masked_nc)
+        self.assertIn('apikey=***', masked_nc.lower())
+        self.assertIn('Command=namecheap.domains.getInfo', masked_nc)
+        self.assertIn('DomainName=example.com', masked_nc)
+
+        atom_url = "https://www.atom.com/api/marketplace/add-domain?api_token=at_tok_xyz&user_id=991122&domain_name=ex.com"
+        masked_at = crm._mask_log_secrets(atom_url)
+        self.assertNotIn('at_tok_xyz', masked_at)
+        self.assertNotIn('991122', masked_at)
+        self.assertIn('domain_name=ex.com', masked_at)
+
+        sedo_url = "https://api.sedo.com/api/v1/DomainInsert?partnerid=7&signkey=sk_987&username=u&password=pw_654&domain=ex.com"
+        masked_se = crm._mask_log_secrets(sedo_url)
+        self.assertNotIn('sk_987', masked_se)
+        self.assertNotIn('pw_654', masked_se)
+        self.assertIn('partnerid=7', masked_se)
+        self.assertIn('domain=ex.com', masked_se)
+
+        dyn_url = "https://api.dynadot.com/api3.json?key=dyn_secret_444&command=domain_info&domain=ex.com"
+        masked_dy = crm._mask_log_secrets(dyn_url)
+        self.assertNotIn('dyn_secret_444', masked_dy)
+        self.assertIn('command=domain_info', masked_dy)
+
+        # 2. send_error_alert masks subject + details before send_telegram and _alert_broadcast
+        sent_tg = []
+        sent_bc = []
+        with mock.patch.object(crm, 'send_telegram', side_effect=lambda txt, **kw: sent_tg.append(txt) or True), \
+             mock.patch.object(crm, '_alert_broadcast', side_effect=lambda s, d: sent_bc.append((s, d))):
+            crm.send_error_alert(
+                "Error api_token=subj_sec_111",
+                "Failed at https://api.sedo.com/api/v1/DomainList?signkey=sk_secret_222&password=pw_secret_333&page=1",
+            )
+        self.assertTrue(sent_tg and sent_bc)
+        self.assertNotIn('subj_sec_111', sent_tg[0])
+        self.assertNotIn('sk_secret_222', sent_tg[0])
+        self.assertNotIn('pw_secret_333', sent_tg[0])
+        self.assertNotIn('sk_secret_222', sent_bc[0][1])
+        self.assertNotIn('pw_secret_333', sent_bc[0][1])
+
+        # 3. audit_dns masks details before DB INSERT
+        did = self._insert_domain(self.DOM_DELIST)
+        conn = crm.get_db()
+        try:
+            crm.audit_dns(conn, did, 'test_mask', 'Atom',
+                          {'error': 'GET https://www.atom.com/api?api_token=aud_sec_555&user_id=666777&domain_name=a.com'},
+                          'error')
+            row = conn.execute(
+                "SELECT details FROM dns_audit_logs WHERE domain_id = ? AND action_type = 'test_mask'",
+                (did,),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertNotIn('aud_sec_555', row['details'])
+            self.assertNotIn('666777', row['details'])
+            self.assertIn('domain_name=a.com', row['details'])
+
+            # 4. _finalize_or_retry_delist masks pending_delistings.last_error
+            crm._enqueue_pending_delist(conn, did, self.DOM_DELIST, reason='sold_manual')
+            conn.commit()
+            with mock.patch.object(
+                crm, '_cascade_delist_everywhere',
+                side_effect=RuntimeError('https://api.namecheap.com/xml.response?ApiKey=pend_sec_888&SLD=ex'),
+            ):
+                rep = crm._finalize_or_retry_delist(conn, did, self.DOM_DELIST, reason='sold_manual')
+            self.assertTrue(rep.get('pending_retry'))
+            self.assertNotIn('pend_sec_888', rep.get('error', ''))
+            pd = conn.execute("SELECT last_error FROM pending_delistings WHERE domain_id = ?", (did,)).fetchone()
+            self.assertIsNotNone(pd)
+            self.assertNotIn('pend_sec_888', pd['last_error'])
+            self.assertIn('apikey=***', pd['last_error'].lower())
+        finally:
+            conn.close()
+
+        # 5. Connector exception sanitization (Namecheap, Sedo, Dynadot)
+        from connectors.registrars import NamecheapAdapter, DynadotAdapter
+        from connectors.sedo import SedoClient
+
+        nc = NamecheapAdapter()
+        with mock.patch.dict(os.environ, {'NAMECHEAP_API_USER': 'u', 'NAMECHEAP_API_KEY': 'nc_k_777', 'NAMECHEAP_CLIENT_IP': '1.2.3.4'}), \
+             mock.patch.object(nc, '_public_ip', return_value='1.2.3.4'), \
+             mock.patch('connectors.registrars.requests.get',
+                        side_effect=requests.exceptions.ReadTimeout('https://api.namecheap.com/xml.response?ApiKey=nc_k_777&DomainName=ex.com')):
+            with self.assertRaises(requests.exceptions.ReadTimeout) as ctx_nc:
+                nc.get_domain_info('ex.com')
+            self.assertNotIn('nc_k_777', str(ctx_nc.exception))
+            self.assertIn('DomainName=ex.com', str(ctx_nc.exception))
+
+        dy = DynadotAdapter()
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy_k_777'}), \
+             mock.patch('connectors.registrars.requests.get',
+                        side_effect=requests.exceptions.ConnectionError('https://api.dynadot.com/api3.json?key=dy_k_777&command=domain_info')):
+            with self.assertRaises(requests.exceptions.ConnectionError) as ctx_dy:
+                dy.get_domain_info('ex.com')
+            self.assertNotIn('dy_k_777', str(ctx_dy.exception))
+            self.assertIn('command=domain_info', str(ctx_dy.exception))
+
+        se = SedoClient()
+        with mock.patch.dict(os.environ, {
+            'SEDO_PARTNER_ID': '1', 'SEDO_SIGN_KEY': 'se_sk_777',
+            'SEDO_USERNAME': 'su', 'SEDO_PASSWORD': 'se_pw_888',
+        }), mock.patch('connectors.sedo.requests.get',
+                       side_effect=requests.exceptions.ConnectionError('https://api.sedo.com/api/v1/DomainList?signkey=se_sk_777&password=se_pw_888')):
+            with self.assertRaises(requests.exceptions.ConnectionError) as ctx_se:
+                se.get_domain_status('ex.com')
+            self.assertNotIn('se_sk_777', str(ctx_se.exception))
+            self.assertNotIn('se_pw_888', str(ctx_se.exception))
+
+    def test_p0_2_high_frequency_sales_polling_and_no_redundant_status_call(self):
+        # 1. Interval config: default 5, floor 2, invalid fallback 5
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('SALES_POLL_INTERVAL_MINUTES', None)
+            self.assertEqual(crm._sales_poll_interval_minutes(), 5)
+        for bad, exp in (('0', 2), ('1', 2), ('-5', 2), ('10', 10), ('abc', 5)):
+            with mock.patch.dict(os.environ, {'SALES_POLL_INTERVAL_MINUTES': bad}):
+                self.assertEqual(crm._sales_poll_interval_minutes(), exp)
+
+        # 2. Scheduler job registration uses interval=5 and preserves existing job IDs
+        calls = []
+
+        class _FakeSched:
+            def add_job(self, **kwargs):
+                calls.append(kwargs)
+
+        with mock.patch.dict(os.environ, {'SALES_POLL_INTERVAL_MINUTES': '5'}):
+            crm._register_sales_poll_jobs(_FakeSched())
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(
+            [c['id'] for c in calls],
+            ['check_afternic_sales_daily', 'check_sellerhub_sales_daily', 'check_atom_sales_daily'],
+        )
+        for c in calls:
+            self.assertEqual(c['trigger'], 'interval')
+            self.assertEqual(c['minutes'], 5)
+
+        # 3. Poll functions do NOT call check_api_status() and use per-sale Telegram cooldowns
+        did1 = self._insert_domain('sale-one.example')
+        did2 = self._insert_domain('sale-two.example')
+
+        fake_af = mock.MagicMock()
+        fake_af.is_configured.return_value = True
+        fake_af.get_sales.return_value = [
+            {'transactionId': 'tx-1', 'domain': 'sale-one.example', 'salePrice': 1000000000, 'saleType': 'BUYNOW', 'soldAt': '2026-12-21'},
+            {'transactionId': 'tx-2', 'domain': 'sale-two.example', 'salePrice': 2000000000, 'saleType': 'BUYNOW', 'soldAt': '2026-12-21'},
+        ]
+        fake_sh = mock.MagicMock()
+        fake_sh.is_configured.return_value = True
+        fake_sh.list_sold.return_value = []
+        fake_at = mock.MagicMock()
+        fake_at.is_configured.return_value = True
+        fake_at.get_sales.return_value = []
+
+        tg_calls = []
+
+        def _fake_tg(txt, cooldown_key=None, cooldown_minutes=15, **kw):
+            tg_calls.append((cooldown_key, txt))
+            return True
+
+        with mock.patch.object(crm, 'AFTERNIC', fake_af), \
+             mock.patch.object(crm, 'SELLERHUB', fake_sh), \
+             mock.patch.object(crm, 'ATOM', fake_at), \
+             mock.patch.object(crm, '_finalize_or_retry_delist', return_value={'external': {}}), \
+             mock.patch.object(crm, 'send_telegram', side_effect=_fake_tg):
+            crm.check_afternic_sales_daily()
+            crm.check_sellerhub_sales_daily()
+            crm.check_atom_sales_daily()
+
+        fake_af.check_api_status.assert_not_called()
+        fake_sh.check_api_status.assert_not_called()
+        fake_at.check_api_status.assert_not_called()
+        fake_af.get_sales.assert_called_once()
+        fake_sh.list_sold.assert_called_once()
+        fake_at.get_sales.assert_called_once()
+        self.assertEqual([k for k, _ in tg_calls], ['afternic:sale:tx-1', 'afternic:sale:tx-2'])
+        self.assertTrue(did1 and did2)
+
+    def test_p0_3_atom_premium_exclusive_ns_lock_and_cascade_skip(self):
+        did = self._insert_domain(
+            self.DOM_PREM, registrar='Namecheap',
+            ns='ns1.atom.com,ns2.atom.com',
+            base_ns='dns1.registrar-servers.com,dns2.registrar-servers.com',
+            marketplaces='atom', lander='atom',
+        )
+        conn = crm.get_db()
+        try:
+            conn.execute(
+                "INSERT INTO atom_sync (domain_name, status, full_price, selling_price, listing_type, last_synced_at) "
+                "VALUES (?, 'Active', 5000.0, 5000.0, 'premium', '2026-12-21T00:00:00')",
+                (self.DOM_PREM,),
+            )
+            conn.execute(
+                "INSERT INTO marketplace_listings (domain_id, marketplace, listing_price, listing_status, listed_date) "
+                "VALUES (?, 'Atom', 5000.0, 'Active', '2026-12-21')",
+                (did,),
+            )
+            conn.commit()
+            dom_row = dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did,)).fetchone())
+
+            # 1. _apply_sales_lander_v2 blocks both ns_takeover away from Atom AND dns_safe auto-heal
+            res_take = crm._apply_sales_lander_v2(
+                conn, dom_row, 'afternic', strategy='ns_takeover', allow_ns_change=True,
+            )
+            self.assertFalse(res_take['ok'])
+            self.assertEqual(res_take['http_status'], 409)
+            self.assertEqual(res_take.get('code'), 'exclusive_ns_lock')
+            self.assertIn('30-day', res_take['error'])
+
+            res_heal = crm._apply_sales_lander_v2(
+                conn, dom_row, 'sovereign', strategy='dns_safe',
+            )
+            self.assertFalse(res_heal['ok'])
+            self.assertEqual(res_heal['http_status'], 409)
+            self.assertEqual(res_heal.get('code'), 'exclusive_ns_lock')
+            self.assertIn('30-day', res_heal['error'])
+        finally:
+            conn.close()
+
+        # 2. HTTP endpoints return 409 exclusive_ns_lock with 30-day notice
+        client = make_authed_client()
+        r_set = client.post(
+            f'/api/domains/{self.DOM_PREM}/lander',
+            headers=hdrs(),
+            json={'lander': 'afternic', 'strategy': 'ns_takeover', 'allow_ns_change': True},
+        )
+        self.assertEqual(r_set.status_code, 409)
+        j_set = r_set.get_json()
+        self.assertEqual(j_set.get('code'), 'exclusive_ns_lock')
+        self.assertIn('30-day', j_set.get('error', ''))
+
+        r_ns = client.put(
+            f'/api/dns/nameservers/{did}',
+            headers=hdrs(),
+            json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']},
+        )
+        self.assertEqual(r_ns.status_code, 409)
+        self.assertEqual((r_ns.get_json() or {}).get('code'), 'exclusive_ns_lock')
+
+        r_rb = client.post(f'/api/dns/restore_base/{did}', headers=hdrs(), json={})
+        self.assertEqual(r_rb.status_code, 409)
+        self.assertEqual((r_rb.get_json() or {}).get('code'), 'exclusive_ns_lock')
+
+        r_rn = client.post(f'/api/domains/{did}/restore_ns', headers=hdrs())
+        self.assertEqual(r_rn.status_code, 409)
+        self.assertEqual((r_rn.get_json() or {}).get('code'), 'exclusive_ns_lock')
+
+        # Atom NS themselves remain permitted by the exclusive lock check
+        nc_mock = mock.MagicMock()
+        nc_mock.name = 'Namecheap'
+        del nc_mock.list_nameservers
+        nc_mock.is_configured.return_value = True
+        nc_mock.check_api_status.return_value = {'status': 'ok'}
+        nc_mock.set_nameservers.return_value = {'success': True}
+        nc_mock.get_domain_info.return_value = {'nameservers': ['ns1.atom.com', 'ns2.atom.com']}
+        nc_mock.get_deep_link.return_value = 'https://ap.www.namecheap.com/domains'
+        with mock.patch('blueprints.dns.RegistrarManager.get_adapter', return_value=nc_mock):
+            r_atom_ns = client.put(
+                f'/api/dns/nameservers/{did}',
+                headers=hdrs(),
+                json={'nameservers': ['ns1.atom.com', 'ns2.atom.com']},
+            )
+        self.assertEqual(r_atom_ns.status_code, 200)
+
+        # 3. _cascade_delist_everywhere skips ATOM.remove_domain when atom_sync has active Premium
+        fake_atom = mock.MagicMock()
+        fake_atom.is_configured.return_value = True
+        unconf = mock.MagicMock()
+        unconf.is_configured.return_value = False
+        conn = crm.get_db()
+        try:
+            with mock.patch.object(crm, 'CLOUDFLARE', unconf), \
+                 mock.patch.object(crm, 'AFTERNIC', unconf), \
+                 mock.patch.object(crm, 'SELLERHUB', unconf), \
+                 mock.patch.object(crm, 'ATOM', fake_atom), \
+                 mock.patch.object(crm, 'SEDO', unconf), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', unconf), \
+                 mock.patch.object(crm, 'UD_MARKET', unconf), \
+                 mock.patch.object(crm, 'PURELYMAIL', unconf):
+                rep = crm._cascade_delist_everywhere(conn, did, self.DOM_PREM, reason='delist')
+            fake_atom.remove_domain.assert_not_called()
+            ext_atom = str(rep['external'].get('atom', ''))
+            self.assertTrue(ext_atom.startswith('manual: Premium domain'), ext_atom)
+            self.assertIn('30-day', ext_atom)
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE domain_name = ?", (self.DOM_PREM,)).fetchone()[0],
+                1,
+            )
+
+            # 4. Once Atom listing is marked removed, NS change is no longer blocked
+            conn.execute("UPDATE atom_sync SET status = 'removed' WHERE domain_name = ?", (self.DOM_PREM,))
+            conn.commit()
+        finally:
+            conn.close()
+
+        with mock.patch('blueprints.dns.RegistrarManager.get_adapter', return_value=nc_mock):
+            r_after = client.put(
+                f'/api/dns/nameservers/{did}',
+                headers=hdrs(),
+                json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']},
+            )
+        self.assertEqual(r_after.status_code, 200)
+
+    def test_p0_4_atom_mutating_get_no_blind_retry_and_no_store(self):
+        from connectors.atom import AtomClient
+        atom = AtomClient(api_token='tok_secret_999', user_id='777888')
+        timeout_err = requests.exceptions.ReadTimeout(
+            'HTTPSConnectionPool: url=https://www.atom.com/api/marketplace/add-domain'
+            '?api_token=tok_secret_999&user_id=777888&domain_name=example.com'
+        )
+        mutating_calls = (
+            lambda: atom.add_domain('example.com', 1500, 'standard'),
+            lambda: atom.update_selling_price('example.com', 1800),
+            lambda: atom.add_discount('example.com', discount_percentage=10),
+            lambda: atom.assign_primary_category('example.com', 'Tech'),
+            lambda: atom.remove_domain('example.com'),
+        )
+        for fn in mutating_calls:
+            with mock.patch('connectors.atom.requests.get', side_effect=timeout_err) as m_get:
+                with self.assertRaises(RuntimeError) as ctx:
+                    fn()
+            self.assertEqual(m_get.call_count, 1)
+            self.assertEqual(m_get.call_args[1]['headers'].get('Cache-Control'), 'no-store')
+            msg = str(ctx.exception)
+            self.assertNotIn('tok_secret_999', msg)
+            self.assertNotIn('777888', msg)
+            self.assertIn('domain_name=example.com', msg)
+
+        # Read-only GET still retries 3 times and sanitizes on final failure
+        read_err = requests.exceptions.ReadTimeout(
+            'url=https://www.atom.com/api/marketplace/domain-details?api_token=tok_secret_999&user_id=777888&domain_name=example.com'
+        )
+        with mock.patch('connectors.atom.time.sleep'), \
+             mock.patch('connectors.atom.requests.get', side_effect=read_err) as m_read:
+            with self.assertRaises(RuntimeError) as ctx_r:
+                atom.get_domain_details('example.com')
+        self.assertEqual(m_read.call_count, 3)
+        self.assertNotIn('Cache-Control', m_read.call_args[1]['headers'])
+        self.assertNotIn('tok_secret_999', str(ctx_r.exception))
+        self.assertNotIn('777888', str(ctx_r.exception))
+
+    def test_p0_invariants_routes_and_tables(self):
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_p0.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+class TestSpecAuditP1aFixes(unittest.TestCase):
+    """Covers SPEC-HARDENING-P1a (P1-5 Lander-First Afternic unlist + Atom 30-day notice,
+    P1-7 honest DB writes on MANUAL_ASSISTED / API failure in api_dns_set_nameservers,
+    P1-6 UI 2026 commissions & Unstoppable TXT warning, and 245/37/A11y invariants)."""
+
+    DOM_AF = 'p1-afternic-unlist.example'
+    DOM_AT = 'p1-atom-unlist.example'
+    DOM_NS = 'p1-dns-honest.example'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'p1a_fixes.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_domain(self, domain_name, registrar='Namecheap',
+                       ns='dns1.registrar-servers.com,dns2.registrar-servers.com',
+                       base_ns='', marketplaces='', lander='', dns_configured=0):
+        tld = domain_name.rsplit('.', 1)[-1]
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "base_nameservers, marketplaces, sales_lander, dns_configured, ns_locked, catchall_status) "
+                "VALUES (?, ?, ?, 'Actif', ?, ?, ?, ?, ?, 0, 'Active')",
+                (domain_name, tld, registrar, ns, base_ns, marketplaces, lander, int(dns_configured)),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_p1_5_afternic_unlist_lander_first_and_atom_30d_notice(self):
+        import blueprints.mp_sync as bp_mp
+
+        did_af = self._insert_domain(
+            self.DOM_AF, registrar='Porkbun',
+            ns='ns1.afternic.com,ns2.afternic.com',
+            base_ns='curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com',
+            marketplaces='afternic', lander='afternic', dns_configured=1,
+        )
+        conn = crm.get_db()
+        try:
+            conn.execute(
+                "INSERT INTO marketplace_listings (domain_id, marketplace, listing_price, listing_status, listed_date) "
+                "VALUES (?, 'Afternic', 2000.0, 'Active', '2026-12-21')",
+                (did_af,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        client = make_authed_client()
+        fake_af = mock.MagicMock()
+
+        def _unpark_fail(_conn, _dom, steps):
+            steps.append({'step': 'restore_base_ns', 'status': 'failed', 'detail': 'simulated registrar timeout'})
+
+        with mock.patch.object(bp_mp, 'AFTERNIC', fake_af), \
+             mock.patch.object(bp_mp, '_afternic_unpark_dns', side_effect=_unpark_fail), \
+             mock.patch.object(bp_mp, 'notify_dns_event'):
+            r_409 = client.post('/api/afternic/unlist', headers=hdrs(), json={'domain_id': did_af})
+        self.assertEqual(r_409.status_code, 409)
+        j_409 = r_409.get_json()
+        self.assertEqual(j_409.get('code'), 'lander_first_unpark_failed')
+        self.assertIn('Lander-First', j_409.get('error', ''))
+        fake_af.delete_listing.assert_not_called()
+
+        # Ordering proof: unpark executes strictly before delete_listing
+        order = []
+
+        def _unpark_ok(c, dom, steps):
+            order.append('unpark')
+            c.execute(
+                "UPDATE domains SET current_nameservers = 'curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com' "
+                "WHERE id = ?",
+                (dom['id'],),
+            )
+            steps.append({'step': 'restore_base_ns', 'status': 'ok', 'detail': 'Base NS restored'})
+
+        fake_af_ok = mock.MagicMock()
+        fake_af_ok.delete_listing.side_effect = lambda _n: order.append('delete_listing')
+        with mock.patch.object(bp_mp, 'AFTERNIC', fake_af_ok), \
+             mock.patch.object(bp_mp, '_afternic_unpark_dns', side_effect=_unpark_ok), \
+             mock.patch.object(bp_mp, 'notify_dns_event'):
+            r_200 = client.post('/api/afternic/unlist', headers=hdrs(), json={'domain_id': did_af})
+        self.assertEqual(r_200.status_code, 200)
+        self.assertEqual(order, ['unpark', 'delete_listing'])
+        conn = crm.get_db()
+        try:
+            row = conn.execute("SELECT sales_lander, marketplaces FROM domains WHERE id = ?", (did_af,)).fetchone()
+            self.assertEqual(row['sales_lander'], '')
+            self.assertNotIn('afternic', row['marketplaces'])
+        finally:
+            conn.close()
+
+        # force=True bypasses 409 and proceeds to delete_listing
+        did_force = self._insert_domain(
+            'p1-af-force.example', registrar='Porkbun',
+            ns='ns1.afternic.com,ns2.afternic.com', marketplaces='afternic', lander='afternic',
+        )
+        fake_af_force = mock.MagicMock()
+        with mock.patch.object(bp_mp, 'AFTERNIC', fake_af_force), \
+             mock.patch.object(bp_mp, '_afternic_unpark_dns', side_effect=_unpark_fail), \
+             mock.patch.object(bp_mp, 'notify_dns_event'):
+            r_force = client.post(
+                '/api/afternic/unlist',
+                headers=hdrs(),
+                json={'domain_id': did_force, 'force': True},
+            )
+        self.assertEqual(r_force.status_code, 200)
+        fake_af_force.delete_listing.assert_called_once_with('p1-af-force.example')
+
+        # Atom Premium unlist mentions 30-day manual removal notice (not 7 days notice)
+        did_at = self._insert_domain(self.DOM_AT, marketplaces='atom')
+        conn = crm.get_db()
+        try:
+            conn.execute(
+                "INSERT INTO atom_sync (domain_name, status, full_price, selling_price, listing_type, last_synced_at) "
+                "VALUES (?, 'Approved', 4000.0, 4000.0, 'premium', '2026-12-21T00:00:00')",
+                (self.DOM_AT,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        fake_at = mock.MagicMock()
+        fake_at.is_configured.return_value = True
+        with mock.patch.object(bp_mp, 'ATOM', fake_at):
+            r_at = client.post('/api/atom/unlist', headers=hdrs(), json={'domain_id': did_at})
+        self.assertEqual(r_at.status_code, 400)
+        err_at = (r_at.get_json() or {}).get('error', '')
+        self.assertIn('30-day manual removal notice', err_at)
+        self.assertNotIn('7 days notice', err_at)
+        fake_at.remove_domain.assert_not_called()
+
+    def test_p1_7_dns_set_nameservers_no_false_db_success(self):
+        orig_ns = 'dns1.registrar-servers.com,dns2.registrar-servers.com'
+        did = self._insert_domain(
+            self.DOM_NS, registrar='Namecheap', ns=orig_ns, base_ns='', marketplaces='', dns_configured=0,
+        )
+        client = make_authed_client()
+
+        # 1. MANUAL_ASSISTED (unconfigured API): DB observed NS and dns_configured MUST stay untouched
+        ad_unconf = mock.MagicMock()
+        ad_unconf.is_configured.return_value = False
+        ad_unconf.get_deep_link.return_value = 'https://ap.www.namecheap.com/domains'
+        with mock.patch('blueprints.dns.RegistrarManager.get_adapter', return_value=ad_unconf):
+            r_man = client.put(
+                f'/api/dns/nameservers/{did}',
+                headers=hdrs(),
+                json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com'], 'preset_name': 'Afternic'},
+            )
+        self.assertEqual(r_man.status_code, 200)
+        j_man = r_man.get_json()
+        self.assertEqual(j_man.get('mode'), 'MANUAL_ASSISTED')
+        conn = crm.get_db()
+        try:
+            row = conn.execute(
+                "SELECT current_nameservers, dns_configured, marketplaces FROM domains WHERE id = ?", (did,)
+            ).fetchone()
+            self.assertEqual(row['current_nameservers'], orig_ns)
+            self.assertEqual(int(row['dns_configured']), 0)
+            self.assertEqual(row['marketplaces'], '')
+            aud = conn.execute(
+                "SELECT status FROM dns_audit_logs WHERE domain_id = ? ORDER BY id DESC LIMIT 1", (did,)
+            ).fetchone()
+            self.assertEqual(aud['status'], 'pending')
+        finally:
+            conn.close()
+
+        # 2. API failure: DB observed NS and dns_configured MUST stay untouched
+        ad_fail = mock.MagicMock()
+        ad_fail.is_configured.return_value = True
+        ad_fail.check_api_status.return_value = {'status': 'ok'}
+        ad_fail.set_nameservers.side_effect = RuntimeError('API error https://api.namecheap.com?ApiKey=nc_hide_123')
+        ad_fail.get_deep_link.return_value = 'https://ap.www.namecheap.com/domains'
+        with mock.patch('blueprints.dns.RegistrarManager.get_adapter', return_value=ad_fail), \
+             mock.patch('blueprints.dns.send_error_alert'):
+            r_fail = client.put(
+                f'/api/dns/nameservers/{did}',
+                headers=hdrs(),
+                json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com'], 'preset_name': 'Afternic'},
+            )
+        self.assertEqual(r_fail.status_code, 200)
+        j_fail = r_fail.get_json()
+        self.assertEqual(j_fail.get('mode'), 'MANUAL_ASSISTED')
+        self.assertNotIn('nc_hide_123', j_fail.get('api_error', ''))
+        conn = crm.get_db()
+        try:
+            row = conn.execute(
+                "SELECT current_nameservers, dns_configured, marketplaces FROM domains WHERE id = ?", (did,)
+            ).fetchone()
+            self.assertEqual(row['current_nameservers'], orig_ns)
+            self.assertEqual(int(row['dns_configured']), 0)
+            aud = conn.execute(
+                "SELECT status FROM dns_audit_logs WHERE domain_id = ? ORDER BY id DESC LIMIT 1", (did,)
+            ).fetchone()
+            self.assertEqual(aud['status'], 'failed')
+        finally:
+            conn.close()
+
+        # 3. API success: DB updates current_nameservers and dns_configured = 1
+        ad_ok = mock.MagicMock()
+        del ad_ok.list_nameservers
+        ad_ok.is_configured.return_value = True
+        ad_ok.check_api_status.return_value = {'status': 'ok'}
+        ad_ok.set_nameservers.return_value = {'success': True}
+        ad_ok.get_domain_info.return_value = {'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}
+        ad_ok.get_deep_link.return_value = 'https://ap.www.namecheap.com/domains'
+        with mock.patch('blueprints.dns.RegistrarManager.get_adapter', return_value=ad_ok):
+            r_ok = client.put(
+                f'/api/dns/nameservers/{did}',
+                headers=hdrs(),
+                json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com'], 'preset_name': 'Afternic'},
+            )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertTrue((r_ok.get_json() or {}).get('verified'))
+        conn = crm.get_db()
+        try:
+            row = conn.execute(
+                "SELECT current_nameservers, dns_configured, marketplaces FROM domains WHERE id = ?", (did,)
+            ).fetchone()
+            self.assertEqual(row['current_nameservers'], 'ns1.afternic.com,ns2.afternic.com')
+            self.assertEqual(int(row['dns_configured']), 1)
+            self.assertIn('afternic', row['marketplaces'])
+        finally:
+            conn.close()
+
+    def test_p1_6_ui_2026_commissions_unstoppable_warning_and_invariants(self):
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-modals.js'), encoding='utf-8') as f:
+            modals_js = f.read()
+        self.assertNotIn('5% commission (Spaceship SellerHub)', modals_js)
+        self.assertNotIn('The Afternic NS (15% commission)', modals_js)
+        self.assertNotIn('Option B - Afternic nameservers (15% commission)', modals_js)
+        for tok in (
+            '10% standard SellerHub commission (SafePay 3%)',
+            '7.5% Std / 15% Plus / 15-30% Premium (AtomPay 2-4.5%, $100 min; 30-day manual removal notice)',
+            '10% NS / 15% Buy Now / 20% SedoMLS (Sedo)',
+            '15% Basic / 20% Boost with GoDaddy Aftermarket NS vs 25% Basic / 30% Boost without NS ($15 min; 5% Custom Checkout; LTO -5/-10/-15 pts)',
+            'Unstoppable Domains warning:',
+            'verification TXT record must remain permanent',
+        ):
+            self.assertIn(tok, modals_js)
+
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-deals.js'), encoding='utf-8') as f:
+            deals_js = f.read()
+        self.assertIn('e.g. 10 for SellerHub', deals_js)
+        self.assertIn(', "10");', deals_js)
+        self.assertNotIn('e.g. 5 for SellerHub', deals_js)
+
+        with open(os.path.join(ROOT, 'templates', 'partials', '_modals.html'), encoding='utf-8') as f:
+            modals_html = f.read()
+        self.assertIn('15% Basic / 20% Boost vs 25% Basic / 30% Boost without NS', modals_html)
+        self.assertIn('10% NS / 15% Buy Now / 20% SedoMLS', modals_html)
+        self.assertNotIn('(15% commission instead of 25%)', modals_html)
+
+        # Invariants: 245 routes, 37 SQL tables, A11y 0/0/0/0
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_p1a.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+        gate = TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        )
+        gate.test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+
+class TestDynadotNativeVsExternalAndP1b(unittest.TestCase):
+    """Covers SPEC-HARDENING-P1b:
+    - Native Dynadot (pimcenter.com) uses API3 set_for_sale and NEVER listing_other_registrar_domain
+    - External registrar uses Dynadot v2 listing_other_registrar_domain
+    - P1-8 Pre-Flight MX/subdomains/Namecheap forwarding warnings on ns_takeover & Namecheap set_nameservers
+    - P1-9 COMMISSION DRIFT alert in job_daily_truth_sync + real commission_amount in SellerHub/Atom sales
+    - Invariants: 245 routes / 37 tables
+    """
+
+    DOM_DY = 'pimcenter.com'
+    DOM_EXT = 'p1b-ext-pb.example'
+    DOM_PF = 'p1b-nc-preflight.example'
+    DOM_DRIFT_AF = 'p1b-drift-af.example'
+    DOM_DRIFT_SE = 'p1b-drift-se.example'
+    DOM_SH_SALE = 'p1b-sh-sale.example'
+    DOM_AT_SALE = 'p1b-at-sale.example'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'p1b_hardening.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_domain(self, domain_name, registrar='Dynadot',
+                       ns='ns1.dyna-ns.net,ns2.dyna-ns.net',
+                       marketplaces='', purchase_cost=100.0):
+        tld = domain_name.rsplit('.', 1)[-1]
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "marketplaces, purchase_cost, buy_now_price, min_offer, ns_locked, catchall_status) "
+                "VALUES (?, ?, ?, 'Actif', ?, ?, ?, 1500.0, 300.0, 0, 'Active')",
+                (domain_name, tld, registrar, ns, marketplaces, float(purchase_cost)),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_dynadot_native_uses_api3_set_for_sale_never_other_registrar(self):
+        from connectors.registrars import DynadotAdapter
+        from connectors.dynadot_v2 import DynadotV2Client
+
+        # 1. Unit: DynadotAdapter.set_for_sale uses API3 command=set_for_sale, never DynadotV2Client
+        dy = DynadotAdapter()
+        captured = []
+
+        def _fake_api3(cmd, params=None, timeout=15):
+            captured.append((cmd, params))
+            return {'SetForSaleResponse': {'ResponseCode': 0, 'Status': 'success'}}
+
+        with mock.patch.object(dy, '_call_api3', side_effect=_fake_api3), \
+             mock.patch.object(DynadotV2Client, 'set_listing_price', side_effect=AssertionError('must not call v2')):
+            res = dy.set_for_sale(self.DOM_DY, 1500.0, min_offer_price=300.0)
+
+        self.assertTrue(res['success'])
+        self.assertEqual(res['mode'], 'api3_native_marketplace')
+        self.assertFalse(res['nameservers_modified'])
+        self.assertEqual(len(captured), 1)
+        cmd, p = captured[0]
+        self.assertEqual(cmd, 'set_for_sale')
+        self.assertEqual(p['domains'], self.DOM_DY)
+        self.assertNotIn('domain', p)
+        self.assertEqual(p['for_sale_type'], 'marketplace')
+        self.assertEqual(p['listing_type'], 'buy_now_and_make_offer')
+        self.assertEqual(p['price'], '1500')
+        self.assertEqual(p['minimum_offer'], '300')
+        self.assertNotIn('minimum_offer_price', p)
+        self.assertNotIn('currency', p)
+
+        captured_dis = []
+        with mock.patch.object(dy, '_call_api3', side_effect=lambda c, pm=None, timeout=15: captured_dis.append((c, pm)) or {'SetForSaleResponse': {'ResponseCode': 0}}):
+            dis_res = dy.disable_for_sale(self.DOM_DY)
+        self.assertTrue(dis_res['success'])
+        self.assertEqual(captured_dis[0][0], 'set_for_sale')
+        self.assertEqual(captured_dis[0][1]['domains'], self.DOM_DY)
+        self.assertNotIn('domain', captured_dis[0][1])
+        self.assertEqual(captured_dis[0][1]['for_sale_type'], 'not_for_sale')
+
+        # 2. _omni_list_single_domain native Dynadot with api_ok=True -> adapter.set_for_sale (0 v2 calls)
+        self._insert_domain(self.DOM_DY, registrar='Dynadot')
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_DY,)).fetchone())
+            dy_ok = mock.MagicMock()
+            dy_ok.name = 'Dynadot'
+            dy_ok.is_configured.return_value = True
+            dy_ok.check_api_status.return_value = {'status': 'ok'}
+            dy_ok.get_domain_info.return_value = {'success': True, 'nameservers': ['ns1.dyna-ns.net', 'ns2.dyna-ns.net']}
+            dy_ok.set_for_sale.return_value = {'success': True}
+
+            fake_hub = mock.MagicMock()
+            fake_hub.is_configured.return_value = True
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy_ok)), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', fake_hub):
+                out_ok = crm._omni_list_single_domain(conn, dom, target_mps=['dynadot'], buy_now=1500.0, min_offer=300.0)
+            dy_ok.set_for_sale.assert_called_once()
+            fake_hub.set_listing_price.assert_not_called()
+            self.assertTrue(any(s['step'] == 'mp_dynadot' and s['status'] == 'ok' for s in out_ok['steps']))
+
+            # 3. Native Dynadot with api_ok=False -> refuses fallback to HUB_DYNADOT.set_listing_price
+            dy_ko = mock.MagicMock()
+            dy_ko.name = 'Dynadot'
+            dy_ko.is_configured.return_value = False
+            dy_ko.check_api_status.return_value = {'status': 'not_configured'}
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy_ko)), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', fake_hub):
+                out_ko = crm._omni_list_single_domain(conn, dom, target_mps=['dynadot'], buy_now=1500.0)
+            fake_hub.set_listing_price.assert_not_called()
+            fake_hub.add_other_registrar_domains.assert_not_called()
+            dy_steps = [s for s in out_ko['steps'] if s.get('step') == 'mp_dynadot']
+            self.assertTrue(dy_steps and dy_steps[0]['status'] == 'warning')
+            self.assertIn('command=set_for_sale', dy_steps[0]['detail'])
+            self.assertIn('refused fallback', dy_steps[0]['detail'])
+        finally:
+            conn.close()
+
+    def test_dynadot_external_registrar_uses_other_registrar_v2(self):
+        self._insert_domain(
+            self.DOM_EXT, registrar='Porkbun', ns='curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com'
+        )
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_EXT,)).fetchone())
+            pb_ad = mock.MagicMock()
+            pb_ad.name = 'Porkbun'
+            pb_ad.is_configured.return_value = True
+            pb_ad.check_api_status.return_value = {'status': 'ok'}
+            pb_ad.get_domain_info.return_value = {'success': True, 'nameservers': ['curitiba.ns.porkbun.com']}
+            pb_ad.list_dns_records.return_value = {'success': True, 'records': []}
+
+            fake_hub = mock.MagicMock()
+            fake_hub.is_configured.return_value = True
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_ad)), \
+                 mock.patch.object(crm, 'HUB_DYNADOT', fake_hub):
+                out = crm._omni_list_single_domain(conn, dom, target_mps=['dynadot'], buy_now=1500.0, min_offer=300.0)
+            fake_hub.set_listing_price.assert_called_once()
+            self.assertTrue(any(s['step'] == 'mp_dynadot' and s['status'] == 'ok' for s in out['steps']))
+        finally:
+            conn.close()
+
+    def test_p1_8_preflight_warnings_mx_subdomains_and_namecheap_forwarding(self):
+        from connectors.registrars import NamecheapAdapter
+
+        # 1. NamecheapAdapter.set_nameservers surfaces forwarding_disabled_warning when URL/URL301/FRAME active
+        nc = NamecheapAdapter()
+        ok_xml = mock.MagicMock(status_code=200, text='<ApiResponse xmlns="http://api.namecheap.com/xml.response" Status="OK"></ApiResponse>')
+        with mock.patch.object(nc, 'list_dns_records', return_value={
+            'success': True,
+            'records': [{'type': 'URL301', 'host': '@', 'value': 'https://example.com'}],
+        }), mock.patch.object(nc, '_public_ip', return_value='1.2.3.4'), \
+            mock.patch.object(nc, '_request_with_ip_retry', return_value=ok_xml):
+            nc_res = nc.set_nameservers(self.DOM_PF, ['ns1.afternic.com', 'ns2.afternic.com'])
+        self.assertTrue(nc_res['success'])
+        self.assertIn('forwarding_disabled_warning', nc_res)
+        self.assertIn('setCustom', nc_res['forwarding_disabled_warning'])
+
+        # 2. _apply_sales_lander_v2 (ns_takeover) collects preflight_warnings for MX/SPF, subdomains, Namecheap fwd
+        self._insert_domain(
+            self.DOM_PF, registrar='Namecheap',
+            ns='dns1.registrar-servers.com,dns2.registrar-servers.com',
+        )
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_PF,)).fetchone())
+            nc_mock = mock.MagicMock()
+            nc_mock.name = 'Namecheap'
+            del nc_mock.list_nameservers
+            nc_mock.is_configured.return_value = True
+            nc_mock.check_api_status.return_value = {'status': 'ok'}
+            nc_mock.get_domain_info.return_value = {'nameservers': ['dns1.registrar-servers.com']}
+            nc_mock.list_dns_records.return_value = {
+                'success': True,
+                'records': [
+                    {'type': 'MX', 'host': '@', 'value': 'mailserver.purelymail.com'},
+                    {'type': 'TXT', 'host': '@', 'value': 'v=spf1 include:_spf.purelymail.com ~all'},
+                    {'type': 'A', 'host': 'app', 'value': '93.184.216.34'},
+                    {'type': 'URL301', 'host': '@', 'value': 'https://afternic.com/forsale/x'},
+                ],
+            }
+            nc_mock.set_nameservers.return_value = {'success': True}
+
+            unconf = mock.MagicMock()
+            unconf.is_configured.return_value = False
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: nc_mock)), \
+                 mock.patch.object(crm, 'AFTERNIC', unconf):
+                res = crm._apply_sales_lander_v2(
+                    conn, dom, 'afternic', strategy='ns_takeover', allow_ns_change=True,
+                )
+            self.assertTrue(res['ok'])
+            pfs = res.get('preflight_warnings') or []
+            blob = ' '.join(pfs)
+            self.assertIn('MX/SPF/DKIM/DMARC', blob)
+            self.assertIn('app', blob)
+            self.assertIn('Namecheap forwarding', blob)
+            self.assertTrue(any(s.get('step') == 'preflight_warnings' for s in res['steps']))
+        finally:
+            conn.close()
+
+    def test_p1_9_commission_drift_and_auto_sale_commissions(self):
+        # 1. job_daily_truth_sync detects leaving Afternic/Sedo NS and alerts COMMISSION DRIFT
+        did_af = self._insert_domain(
+            self.DOM_DRIFT_AF, registrar='Porkbun',
+            ns='ns1.afternic.com,ns2.afternic.com', marketplaces='afternic',
+        )
+        did_se = self._insert_domain(
+            self.DOM_DRIFT_SE, registrar='Porkbun',
+            ns='ns1.sedoparking.com,ns2.sedoparking.com', marketplaces='sedo',
+        )
+
+        pb_drift = mock.MagicMock()
+        pb_drift.is_configured.return_value = True
+        pb_drift.get_domain_info.return_value = {
+            'success': True, 'nameservers': ['curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com'],
+        }
+        pm_unconf = mock.MagicMock()
+        pm_unconf.is_configured.return_value = False
+        tg_msgs = []
+
+        with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_drift)), \
+             mock.patch.object(crm, 'PURELYMAIL', pm_unconf), \
+             mock.patch.object(crm, 'send_telegram', side_effect=lambda txt, **kw: tg_msgs.append((kw.get('cooldown_key'), txt)) or True):
+            crm.job_daily_truth_sync()
+
+        drift_alerts = [txt for ck, txt in tg_msgs if ck == 'truth:commission_drift']
+        self.assertEqual(len(drift_alerts), 1)
+        self.assertIn('COMMISSION DRIFT', drift_alerts[0])
+        self.assertIn(self.DOM_DRIFT_AF, drift_alerts[0])
+        self.assertIn('+10 pts', drift_alerts[0])
+        self.assertIn(self.DOM_DRIFT_SE, drift_alerts[0])
+        self.assertIn('+5 pts', drift_alerts[0])
+
+        conn = crm.get_db()
+        try:
+            r_af = conn.execute(
+                "SELECT details FROM dns_audit_logs WHERE domain_id = ? AND action_type = 'commission_drift_detected'",
+                (did_af,),
+            ).fetchone()
+            r_se = conn.execute(
+                "SELECT details FROM dns_audit_logs WHERE domain_id = ? AND action_type = 'commission_drift_detected'",
+                (did_se,),
+            ).fetchone()
+            self.assertIsNotNone(r_af)
+            self.assertIsNotNone(r_se)
+
+            # 2. _process_sellerhub_sales and _process_atom_sales persist real commission_amount & gross_revenue
+            did_sh = self._insert_domain(self.DOM_SH_SALE, registrar='Spaceship', purchase_cost=100.0)
+            did_at = self._insert_domain(self.DOM_AT_SALE, registrar='Porkbun', purchase_cost=200.0)
+            with mock.patch.object(crm, '_finalize_or_retry_delist', return_value={'external': {}}):
+                crm._process_sellerhub_sales(conn, [{
+                    'name': self.DOM_SH_SALE,
+                    'saleDateTime': '2026-12-21T10:00:00Z',
+                    'salePrice': {'amount': '1000.00', 'currency': 'USD'},
+                    'payout': {'amount': '900.00', 'currency': 'USD'},
+                    'source': 'safepay',
+                }], via='test')
+                crm._process_atom_sales(conn, [{
+                    'domain_name': self.DOM_AT_SALE,
+                    'sale_date': '2026-12-21',
+                    'sale_amount': 2000.0,
+                    'sale_amount_net': 1850.0,
+                    'sales_type': 'Standard',
+                }], via='test')
+
+            s_sh = conn.execute(
+                "SELECT sale_price, commission_amount, gross_revenue, net_profit FROM domain_sales WHERE domain_id = ?",
+                (did_sh,),
+            ).fetchone()
+            self.assertEqual(float(s_sh['sale_price']), 1000.0)
+            self.assertEqual(float(s_sh['commission_amount']), 100.0)
+            self.assertEqual(float(s_sh['gross_revenue']), 900.0)
+            self.assertEqual(float(s_sh['net_profit']), 800.0)
+
+            s_at = conn.execute(
+                "SELECT sale_price, commission_amount, gross_revenue, net_profit FROM domain_sales WHERE domain_id = ?",
+                (did_at,),
+            ).fetchone()
+            self.assertEqual(float(s_at['sale_price']), 2000.0)
+            self.assertEqual(float(s_at['commission_amount']), 150.0)
+            self.assertEqual(float(s_at['gross_revenue']), 1850.0)
+            self.assertEqual(float(s_at['net_profit']), 1650.0)
+        finally:
+            conn.close()
+
+    def test_p1b_invariants_245_routes_37_tables(self):
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_p1b.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+class TestDynadotParamsAndAtomHonestSync(unittest.TestCase):
+    DOM_PIM = 'pimcenter.com'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'test_atom_honest.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_pim(self):
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "marketplaces, purchase_cost, buy_now_price, min_offer, ns_locked, catchall_status) "
+                "VALUES (?, 'com', 'Dynadot', 'Actif', 'ns1.dyna-ns.net,ns2.dyna-ns.net', "
+                "'', 100.0, 7441.0, 250.0, 0, 'Active')",
+                (self.DOM_PIM,),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_atom_client_rejects_http200_error_payloads(self):
+        from connectors.atom import AtomClient
+        atom = AtomClient(api_token='tok_123', user_id='999')
+
+        bad_payloads = [
+            {'message': 'Wrong Domain name in the request'},
+            {'status': 'error', 'message': 'Rejected'},
+            {'success': False, 'message': 'Domain not eligible'},
+            {'error': 'Not authorized'},
+        ]
+        for payload in bad_payloads:
+            resp = mock.MagicMock(status_code=200)
+            resp.json.return_value = payload
+            with mock.patch('connectors.atom.requests.get', return_value=resp):
+                with self.assertRaises(RuntimeError):
+                    atom.get_domain_details(self.DOM_PIM)
+
+        empty_resp = mock.MagicMock(status_code=200)
+        empty_resp.json.return_value = {}
+        with mock.patch('connectors.atom.requests.get', return_value=empty_resp):
+            with self.assertRaises(RuntimeError):
+                atom.add_domain(self.DOM_PIM, 7441.0, 'premium')
+
+        for ok_payload in (
+            {'status': 'success', 'views': 12},
+            {'id': 42, 'domain_name': self.DOM_PIM, 'status': 'Approved'},
+            [{'id': 42, 'domain_name': self.DOM_PIM}],
+        ):
+            ok_resp = mock.MagicMock(status_code=200)
+            ok_resp.json.return_value = ok_payload
+            with mock.patch('connectors.atom.requests.get', return_value=ok_resp):
+                out = atom._request('/domain-details', params={'domain_name': self.DOM_PIM})
+            self.assertEqual(out, ok_payload)
+
+    def test_pimcenter_atom_false_green_prevented_and_confirmed_sync_works(self):
+        from connectors.atom import AtomClient
+        self._insert_pim()
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone())
+
+            # Case A: add_domain returns HTTP 200 error dict -> warning, 0 atom_sync rows, no 'atom' tag
+            atom_a = AtomClient(api_token='tok_a', user_id='101')
+            r_bad_add = mock.MagicMock(status_code=200)
+            r_bad_add.json.return_value = {'message': 'Domain not eligible for listing'}
+            with mock.patch('connectors.atom.requests.get', return_value=r_bad_add), \
+                 mock.patch.object(crm, 'ATOM', atom_a):
+                out_a = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_a = [s for s in out_a['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_a['status'], 'warning')
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+            mkts_a = conn.execute("SELECT marketplaces FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0] or ''
+            self.assertNotIn('atom', mkts_a)
+
+            # Case B: add_domain returns HTTP 200 success, but get_domain_details read-back fails
+            # ("Wrong Domain name in the request") -> warning, 0 atom_sync rows, no 'atom' tag
+            atom_b = AtomClient(api_token='tok_b', user_id='101')
+            r_ok_add = mock.MagicMock(status_code=200)
+            r_ok_add.json.return_value = {'status': 'success', 'message': 'Submitted'}
+            r_missing_rb = mock.MagicMock(status_code=200)
+            r_missing_rb.json.return_value = {'message': 'Wrong Domain name in the request'}
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_ok_add, r_missing_rb]), \
+                 mock.patch.object(crm, 'ATOM', atom_b):
+                out_b = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_b = [s for s in out_b['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_b['status'], 'warning')
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+            mkts_b = conn.execute("SELECT marketplaces FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0] or ''
+            self.assertNotIn('atom', mkts_b)
+
+            # Case C: Confirmed listing (add_domain succeeds + get_domain_details returns real id/status)
+            atom_c = AtomClient(api_token='tok_c', user_id='101')
+            r_ok_rb = mock.MagicMock(status_code=200)
+            r_ok_rb.json.return_value = {
+                'id': 9876,
+                'domain_name': self.DOM_PIM,
+                'status': 'Approved',
+                'listing_type': 'Standard',
+                'full_price': 7441,
+                'selling_price': 7441,
+            }
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_ok_add, r_ok_rb]), \
+                 mock.patch.object(crm, 'ATOM', atom_c):
+                out_c = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_c = [s for s in out_c['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_c['status'], 'ok')
+            sync_row = conn.execute(
+                "SELECT listing_id, status, listing_type FROM atom_sync WHERE domain_name = ?",
+                (self.DOM_PIM,),
+            ).fetchone()
+            self.assertIsNotNone(sync_row)
+            self.assertEqual(str(sync_row['listing_id']), '9876')
+            self.assertEqual(sync_row['status'], 'Approved')
+            mkts_c = conn.execute("SELECT marketplaces FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0] or ''
+            self.assertIn('atom', mkts_c)
+
+            # _apply_sales_lander_v2 Atom branch: non-'already' RuntimeError surfaces as warning, never ok
+            dom2 = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone())
+            atom_lander_err = mock.MagicMock()
+            atom_lander_err.is_configured.return_value = True
+            atom_lander_err.add_domain.side_effect = RuntimeError('Atom API error: rejected')
+            fake_reg = mock.MagicMock()
+            fake_reg.name = 'Dynadot'
+            fake_reg.is_configured.return_value = True
+            fake_reg.get_domain_info.return_value = {'success': True, 'nameservers': ['ns1.dyna-ns.net', 'ns2.dyna-ns.net']}
+            fake_reg.set_nameservers.return_value = {'success': True}
+            with mock.patch.object(crm, 'ATOM', atom_lander_err), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: fake_reg)):
+                l_res = crm._apply_sales_lander_v2(conn, dom2, 'atom', strategy='dns_safe')
+            at_steps = [s for s in (l_res.get('steps') or []) if s.get('step') == 'atom_lander']
+            self.assertTrue(at_steps)
+            self.assertEqual(at_steps[0]['status'], 'warning')
+        finally:
+            conn.close()
+
+    def test_dynadot_api3_params_lto_hub_dispatch_and_sync_merge(self):
+        from connectors.registrars import DynadotAdapter
+        import blueprints.marketplaces as bp_mkt
+        import blueprints.domains as bp_dom
+        import blueprints.mp_sync as bp_sync
+
+        did_nat = self._insert_pim()
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "marketplaces, purchase_cost, buy_now_price, min_offer) "
+                "VALUES (?, 'com', 'Porkbun', 'Actif', 'curitiba.ns.porkbun.com', '', 15.0, 2200.0, 200.0)",
+                ('ext-pb.com',),
+            )
+            did_ext = cur.lastrowid
+            conn.commit()
+        finally:
+            conn.close()
+
+        # 1. DynadotAdapter.set_for_sale sends minimum_offer + installment params (never minimum_offer_price/currency)
+        dy = DynadotAdapter()
+        captured = []
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=lambda c, pm=None, timeout=15: captured.append((c, pm)) or {'SetForSaleResponse': {'ResponseCode': 0, 'Status': 'success'}}):
+            res = dy.set_for_sale(self.DOM_PIM, 7441.0, min_offer_price=250.0, installment='Yes', maximum_installments=12)
+        self.assertTrue(res['success'])
+        cmd, params = captured[0]
+        self.assertEqual(cmd, 'set_for_sale')
+        self.assertEqual(params['minimum_offer'], '250')
+        self.assertEqual(params['installment'], 'Yes')
+        self.assertEqual(params['maximum_installments'], '12')
+        self.assertNotIn('minimum_offer_price', params)
+        self.assertNotIn('currency', params)
+
+        # 2. /api/hub/dynadot/{price,delete,verify,import} dispatch native vs external
+        nat_dy = mock.MagicMock()
+        nat_dy.is_configured.return_value = True
+        nat_dy.set_for_sale.return_value = {'success': True}
+        nat_dy.disable_for_sale.return_value = {'success': True, 'disabled': True}
+        fake_hub = mock.MagicMock()
+        fake_hub.is_configured.return_value = True
+        fake_hub.set_listing_price.return_value = {'success': True}
+        fake_hub.delete_other_registrar_domain.return_value = {'success': True}
+        fake_hub.verify_other_registrar_domains.return_value = {'success': True}
+        fake_hub.add_other_registrar_domains.return_value = {'success': True}
+
+        c = make_authed_client()
+        with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: nat_dy)), \
+             mock.patch.object(bp_mkt, 'RegistrarManager', crm.RegistrarManager), \
+             mock.patch.object(bp_mkt, 'HUB_DYNADOT', fake_hub):
+            rp_nat = c.post('/api/hub/dynadot/price', headers=hdrs(),
+                            json={'domain_id': did_nat, 'buy_now_price': 7441, 'min_offer_price': 250})
+            self.assertEqual(rp_nat.status_code, 200, rp_nat.get_json())
+            nat_dy.set_for_sale.assert_called_once()
+            fake_hub.set_listing_price.assert_not_called()
+
+            rv_nat = c.post('/api/hub/dynadot/verify', headers=hdrs(), json={'domain_id': did_nat})
+            self.assertEqual(rv_nat.status_code, 200)
+            self.assertTrue(rv_nat.get_json().get('native'))
+            fake_hub.verify_other_registrar_domains.assert_not_called()
+
+            ri_nat = c.post('/api/hub/dynadot/import', headers=hdrs(), json={'domain_id': did_nat})
+            self.assertEqual(ri_nat.status_code, 200)
+            self.assertTrue(ri_nat.get_json().get('native'))
+            fake_hub.add_other_registrar_domains.assert_not_called()
+
+            rd_nat = c.post('/api/hub/dynadot/delete', headers=hdrs(), json={'domain_id': did_nat})
+            self.assertEqual(rd_nat.status_code, 200, rd_nat.get_json())
+            nat_dy.disable_for_sale.assert_called_once_with(self.DOM_PIM)
+            fake_hub.delete_other_registrar_domain.assert_not_called()
+
+            rp_ext = c.post('/api/hub/dynadot/price', headers=hdrs(),
+                            json={'domain_id': did_ext, 'buy_now_price': 2200, 'min_offer_price': 200})
+            self.assertEqual(rp_ext.status_code, 200, rp_ext.get_json())
+            fake_hub.set_listing_price.assert_called_once_with('ext-pb.com', 2200.0, min_offer_price=200.0)
+
+        # 3. /api/domains/<pimcenter.com>/advanced-marketplace LTO dispatches native Dynadot to API3
+        nat_dy.reset_mock()
+        with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: nat_dy)), \
+             mock.patch.object(bp_dom, 'RegistrarManager', crm.RegistrarManager), \
+             mock.patch.object(bp_dom, 'HUB_DYNADOT', fake_hub):
+            r_lto = c.post(
+                f'/api/domains/{self.DOM_PIM}/advanced-marketplace',
+                headers=hdrs(),
+                json={'lto_enabled': True, 'lto_months': 18},
+            )
+        self.assertEqual(r_lto.status_code, 200, r_lto.get_json())
+        nat_dy.set_for_sale.assert_called_once_with(
+            self.DOM_PIM, 7441.0, min_offer_price=250.0, installment='Yes', maximum_installments=12
+        )
+
+        # 4. POST /api/dynadot/sync merges API3 native (isForSale=='yes') + REST v2
+        from registrars import DynadotAdapter as RegDynadotAdapter
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(RegDynadotAdapter, 'is_configured', return_value=True), \
+             mock.patch.object(RegDynadotAdapter, 'get_other_registrar_listings', return_value={
+                 'success': True,
+                 'domains': [{'domain_name': 'ext-pb.com', 'for_sale_type': 'Buy Now', 'price': '2200'}],
+             }), \
+             mock.patch.object(RegDynadotAdapter, 'get_native_for_sale_listings', return_value={
+                 self.DOM_PIM: {'domain_name': self.DOM_PIM, 'for_sale_type': 'Buy Now', 'price': '', 'native': True},
+             }):
+            r_sync = c.post('/api/dynadot/sync', headers=hdrs(), json={})
+        self.assertEqual(r_sync.status_code, 200, r_sync.get_json())
+        j_sync = r_sync.get_json() or {}
+        self.assertEqual(j_sync.get('listed_count'), 2, j_sync)
+
+    def test_atom_default_standard_credit_fallback_openapi_and_ghost_cleanup(self):
+        from connectors.atom import AtomClient
+        import blueprints.mp_sync as bp_sync
+
+        self._insert_pim()
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone())
+
+            # 1. Default onboarding uses 'standard' (0 AI credits), even above threshold ($7,441)
+            atom_std = mock.MagicMock()
+            atom_std.is_configured.return_value = True
+            atom_std.add_domain.return_value = {'status': 'success'}
+            atom_std.get_domain_details.return_value = {
+                'id': 501, 'domain_name': self.DOM_PIM, 'status': 'Active',
+                'listing_type': 'Standard', 'full_price': 7441, 'selling_price': 7441,
+            }
+            with mock.patch.dict(os.environ, {'ATOM_AUTO_PREMIUM_ENABLED': ''}), \
+                 mock.patch.object(crm, 'ATOM', atom_std):
+                out_std = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            atom_std.add_domain.assert_called_once_with(self.DOM_PIM, 7441.0, 'standard')
+            self.assertTrue(any(s['step'] == 'mp_atom' and s['status'] == 'ok' for s in out_std['steps']))
+
+            # 2. Opt-in ATOM_AUTO_PREMIUM_ENABLED=1 falls back to 'standard' on credit/coin errors
+            atom_fb = mock.MagicMock()
+            atom_fb.is_configured.return_value = True
+            atom_fb.add_domain.side_effect = [
+                RuntimeError('Insufficient Atom AI Credits to submit Premium listing'),
+                {'status': 'success'},
+            ]
+            atom_fb.get_domain_details.return_value = {
+                'id': 502, 'domain_name': self.DOM_PIM, 'status': 'Active',
+                'listing_type': 'Standard', 'full_price': 7441, 'selling_price': 7441,
+            }
+            with mock.patch.dict(os.environ, {'ATOM_AUTO_PREMIUM_ENABLED': '1'}), \
+                 mock.patch.object(crm, 'ATOM', atom_fb):
+                out_fb = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            self.assertEqual(atom_fb.add_domain.call_count, 2)
+            self.assertEqual(atom_fb.add_domain.call_args_list[0][0], (self.DOM_PIM, 7441.0, 'premium'))
+            self.assertEqual(atom_fb.add_domain.call_args_list[1][0], (self.DOM_PIM, 7441.0, 'standard'))
+            mp_fb = [s for s in out_fb['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_fb['status'], 'ok')
+            self.assertIn('credits', mp_fb['detail'].lower())
+
+            # 3. Failed omni Atom step purges any pre-existing ghost atom_sync row
+            atom_fail = mock.MagicMock()
+            atom_fail.is_configured.return_value = True
+            atom_fail.add_domain.side_effect = RuntimeError('Wrong Domain name in the request')
+            with mock.patch.object(crm, 'ATOM', atom_fail):
+                crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0)
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+        finally:
+            conn.close()
+
+        # 4. AtomClient OpenAPI compliance: category_name + POST /update-description query params
+        ac = AtomClient(api_token='tok_api', user_id='u_1')
+        ok_resp = mock.MagicMock(status_code=200)
+        ok_resp.json.return_value = {'status': 'success'}
+        with mock.patch('connectors.atom.requests.get', return_value=ok_resp) as m_get, \
+             mock.patch('connectors.atom.requests.post', return_value=ok_resp) as m_post:
+            ac.assign_primary_category(self.DOM_PIM, 'Technology')
+            self.assertEqual(m_get.call_args[1]['params']['category_name'], 'Technology')
+            self.assertNotIn('primary_category', m_get.call_args[1]['params'])
+            ac.update_description(self.DOM_PIM, 'Short descriptive copy')
+            self.assertEqual(m_post.call_args[1]['params']['domain_name'], self.DOM_PIM)
+            self.assertEqual(m_post.call_args[1]['params']['domain_description'], 'Short descriptive copy')
+
+        # 5. /api/atom/sync and /api/atom/unlist delete ghost/absent atom_sync rows
+        conn2 = crm.get_db()
+        try:
+            did_pim = conn2.execute("SELECT id FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0]
+            conn2.execute(
+                "INSERT OR REPLACE INTO atom_sync (domain_name, listing_id, status, listing_type, full_price, selling_price, last_synced_at) "
+                "VALUES (?, 'ghost1', 'Active', 'premium', 7441, 7441, '2026-12-21T00:00:00')",
+                (self.DOM_PIM,),
+            )
+            conn2.commit()
+        finally:
+            conn2.close()
+
+        atom_sync_mock = mock.MagicMock()
+        atom_sync_mock.is_configured.return_value = True
+        atom_sync_mock.check_api_status.return_value = {'status': 'ok'}
+        atom_sync_mock.list_all_domains.return_value = []
+        atom_sync_mock.get_sales.return_value = []
+        atom_sync_mock.remove_domain.return_value = {'status': 'success'}
+        c = make_authed_client()
+        with mock.patch.object(bp_sync, 'ATOM', atom_sync_mock):
+            rs = c.post('/api/atom/sync', headers=hdrs(), json={})
+            self.assertEqual(rs.status_code, 200, rs.get_json())
+        conn3 = crm.get_db()
+        try:
+            self.assertEqual(
+                conn3.execute("SELECT COUNT(*) FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+            conn3.execute(
+                "INSERT OR REPLACE INTO atom_sync (domain_name, listing_id, status, listing_type, full_price, selling_price, last_synced_at) "
+                "VALUES (?, 'std1', 'Active', 'standard', 7441, 7441, '2026-12-21T00:00:00')",
+                (self.DOM_PIM,),
+            )
+            conn3.commit()
+        finally:
+            conn3.close()
+        with mock.patch.object(bp_sync, 'ATOM', atom_sync_mock):
+            ru = c.post('/api/atom/unlist', headers=hdrs(), json={'domain_id': did_pim})
+            self.assertEqual(ru.status_code, 200, ru.get_json())
+        conn4 = crm.get_db()
+        try:
+            self.assertEqual(
+                conn4.execute("SELECT COUNT(*) FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+        finally:
+            conn4.close()
+
+    def test_universal_lander_switching_dynadot_spaceship_afternic_sedo_ud_and_audit(self):
+        from connectors.registrars import DynadotAdapter
+
+        did_pim = self._insert_pim()
+        conn = crm.get_db()
+        try:
+            # 1. Native Dynadot (ns1.dyna-ns.net) switching to sovereign or afternic NEVER calls _restore_to_base_ns or disable_for_sale
+            dom = dict(conn.execute("SELECT * FROM domains WHERE id = ?", (did_pim,)).fetchone())
+            dy_ad = DynadotAdapter()
+            api3_calls = []
+
+            def _fake_api3(command, extra_params=None, timeout=15):
+                api3_calls.append((command, extra_params or {}))
+                if command == 'get_dns':
+                    return {'GetDnsResponse': {'GetDns': {
+                        'MainRecords': [
+                            {'RecordType': 'MX', 'Value': 'mailserver.purelymail.com', 'Value2': 10},
+                            {'RecordType': 'TXT', 'Value': 'v=spf1 include:_spf.purelymail.com ~all'},
+                        ],
+                        'Subdomains': [],
+                    }}}
+                return {'Response': {'ResponseCode': 0, 'Status': 'success'}}
+
+            with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key', 'VPS_PUBLIC_IP': '93.184.216.34', 'A_RECORD_AFTERNIC': '', 'CNAME_afternic': '', 'CNAME_AFTERNIC': ''}), \
+                 mock.patch.object(dy_ad, 'check_api_status', return_value={'status': 'ok'}), \
+                 mock.patch.object(dy_ad, 'get_domain_info', return_value={'nameservers': ['ns1.dyna-ns.net', 'ns2.dyna-ns.net']}), \
+                 mock.patch.object(dy_ad, '_call_api3', side_effect=_fake_api3), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy_ad)), \
+                 mock.patch.object(crm, '_restore_to_base_ns', side_effect=AssertionError('must not restore native dyna-ns.net')), \
+                 mock.patch.object(crm, 'AFTERNIC', mock.MagicMock(is_configured=lambda: False)):
+                res_af = crm._apply_sales_lander_v2(conn, dom, 'afternic', strategy='dns_safe')
+
+            self.assertTrue(res_af['ok'], res_af)
+            self.assertEqual(res_af['https_mode'], 'redirect_301_http')
+            self.assertFalse(any(c == 'set_for_sale' and p.get('for_sale_type') == 'not_for_sale' for c, p in api3_calls), api3_calls)
+            set_dns2 = [p for c, p in api3_calls if c == 'set_dns2']
+            self.assertTrue(set_dns2)
+            dns_blob = json.dumps(set_dns2[-1]).lower()
+            self.assertIn('forward', dns_blob)
+            self.assertIn('mailserver.purelymail.com', dns_blob)
+
+            # 2. Cross-registrar Spaceship FSP targets work for Namecheap, Dynadot, Porkbun
+            with mock.patch.object(crm, '_get_spaceship_fsp_a_records', return_value=['192.0.2.10']):
+                for reg_name in ('Namecheap', 'Dynadot', 'Porkbun'):
+                    t = crm._get_lander_dns_targets('spaceship', 'cross-reg.com', reg_name, conn=conn)
+                    self.assertEqual(t['a_records'], ['192.0.2.10'], reg_name)
+                    self.assertEqual(t['cname_www'], 'cross-reg.com', reg_name)
+
+            # 3. Afternic Phase 3 409 PATCH omits minbid_price and intake_style; Sedo mirrors; Unstoppable external surfaces step
+            af_mock = mock.MagicMock()
+            af_mock.is_configured.return_value = True
+            af_mock.create_listing.side_effect = RuntimeError('Afternic HTTP 409 CONFLICT')
+            af_mock.update_listing.return_value = {'name': self.DOM_PIM, 'buynowPrice': 7441, 'floorPrice': 250}
+            pb_ad = mock.MagicMock()
+            pb_ad.name = 'Porkbun'
+            pb_ad.is_configured.return_value = True
+            pb_ad.check_api_status.return_value = {'status': 'ok'}
+            pb_ad.get_domain_info.return_value = {'nameservers': ['curitiba.ns.porkbun.com']}
+            pb_ad.list_dns_records.return_value = {'records': []}
+            pb_ad.get_url_forwards.return_value = {'forwards': []}
+            pb_ad.add_url_forward.return_value = {'success': True}
+
+            conn.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, buy_now_price, min_offer) "
+                "VALUES ('pb-patch.com', 'com', 'Porkbun', 'Actif', 'curitiba.ns.porkbun.com', 1500.0, 300.0)"
+            )
+            conn.commit()
+            dom_pb = dict(conn.execute("SELECT * FROM domains WHERE domain_name = 'pb-patch.com'").fetchone())
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_ad)), \
+                 mock.patch.object(crm, 'AFTERNIC', af_mock):
+                crm._apply_sales_lander_v2(conn, dom_pb, 'afternic', strategy='dns_safe')
+            af_kw = af_mock.update_listing.call_args[1]
+            self.assertEqual(af_kw.get('buynow_price'), 1500.0)
+            self.assertEqual(af_kw.get('floor_price'), 300.0)
+            self.assertNotIn('minbid_price', af_kw)
+            self.assertNotIn('intake_style', af_kw)
+
+            sd_mock = mock.MagicMock()
+            sd_mock.is_configured.return_value = True
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_ad)), \
+                 mock.patch.object(crm, 'SEDO', sd_mock):
+                crm._apply_sales_lander_v2(conn, dom_pb, 'sedo', strategy='dns_safe')
+            self.assertIsNotNone(conn.execute("SELECT * FROM sedo_sync WHERE domain_name = 'pb-patch.com'").fetchone())
+
+            ud_mock = mock.MagicMock()
+            ud_mock.is_configured.return_value = True
+            with mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: pb_ad)), \
+                 mock.patch.object(crm, 'UD_MARKET', ud_mock), \
+                 mock.patch.object(crm, '_unstoppable_external_flow', return_value={
+                     'ok': True, 'status': 'pending', 'detail': 'UD external awaiting TXT check'
+                 }):
+                res_ud = crm._apply_sales_lander_v2(conn, dom_pb, 'unstoppable', strategy='dns_safe')
+            ud_steps = [s for s in (res_ud.get('steps') or []) if s.get('step') == 'unstoppable_lander']
+            self.assertTrue(ud_steps and ud_steps[0]['status'] == 'pending', res_ud)
+
+            # 4. _omni_list_single_domain persists sanitized step_errors (secrets masked) in dns_audit_logs
+            atom_secret_err = mock.MagicMock()
+            atom_secret_err.is_configured.return_value = True
+            atom_secret_err.add_domain.side_effect = RuntimeError('Atom fail api_token=SUPERSECRET999')
+            with mock.patch.object(crm, 'ATOM', atom_secret_err):
+                crm._omni_list_single_domain(conn, dom_pb, target_mps=['atom'], buy_now=1500.0)
+            row_aud = conn.execute(
+                "SELECT details FROM dns_audit_logs WHERE domain_id = ? AND action_type = 'omni_list_1click' ORDER BY id DESC LIMIT 1",
+                (dom_pb['id'],),
+            ).fetchone()
+            self.assertIsNotNone(row_aud)
+            aud_d = json.loads(row_aud['details'])
+            self.assertIn('mp_atom', aud_d.get('step_errors', {}))
+            self.assertNotIn('SUPERSECRET999', json.dumps(aud_d))
+        finally:
+            conn.close()
+
+    def test_dynadot_set_for_sale_category_and_dns_dedupe_upper_limit(self):
+        from connectors.registrars import DynadotAdapter
+
+        dy = DynadotAdapter()
+        captured = []
+
+        def _fake_set_for_sale(cmd, params=None, timeout=15):
+            captured.append((cmd, params or {}))
+            return {'SetForSaleResponse': {'ResponseCode': 0, 'Status': 'success'}}
+
+        with mock.patch.object(dy, '_call_api3', side_effect=_fake_set_for_sale):
+            res_other = dy.set_for_sale(self.DOM_PIM, 7441.0, min_offer_price=250.0)
+            res_custom = dy.set_for_sale(self.DOM_PIM, 7441.0, category='Fashion')
+            res_fallback = dy.set_for_sale(self.DOM_PIM, 7441.0, category='not_a_real_category')
+
+        # (a) set_for_sale sends official category + domains + minimum_offer
+        self.assertTrue(res_other['success'])
+        self.assertEqual(captured[0][0], 'set_for_sale')
+        p0 = captured[0][1]
+        self.assertEqual(p0['domains'], self.DOM_PIM)
+        self.assertEqual(p0['for_sale_type'], 'marketplace')
+        self.assertEqual(p0['minimum_offer'], '250')
+        self.assertEqual(p0['category'], 'other')
+        self.assertTrue(res_custom['success'])
+        self.assertEqual(captured[1][1]['category'], 'fashion')
+        self.assertTrue(res_fallback['success'])
+        self.assertEqual(captured[2][1]['category'], 'other')
+
+        # (b) add_dns_record duplicate detection: TXT outer quotes, CNAME trailing dot,
+        # type/host case-insensitive; no set_dns2 write on duplicate
+        existing = [
+            {'type': 'TXT', 'host': '@', 'value': '"purelymail_ownership_proof=abc"'},
+            {'type': 'CNAME', 'host': 'WWW', 'value': 'lander.example.com.'},
+        ]
+        with mock.patch.object(dy, 'list_dns_records', return_value={'success': True, 'records': existing}), \
+             mock.patch.object(dy, '_call_api3', side_effect=AssertionError('set_dns2 must not be called on duplicate')):
+            dup_txt = dy.add_dns_record(self.DOM_PIM, 'txt', '@', 'purelymail_ownership_proof=abc')
+            dup_cn = dy.add_dns_record(self.DOM_PIM, 'CNAME', 'www', 'lander.example.com')
+        for dup in (dup_txt, dup_cn):
+            self.assertTrue(dup['success'])
+            self.assertTrue(dup['already_present'])
+            self.assertEqual(dup['provider'], dy.name)
+            self.assertEqual(dup['domain_name'], self.DOM_PIM)
+
+        # "reached the upper limit" -> dedupe exact duplicates (unique A/MX/TXT preserved),
+        # append the new record and rewrite the clean zone with append_only=False
+        zone = [
+            {'type': 'A', 'host': '@', 'value': '93.184.216.34'},
+            {'type': 'A', 'host': '@', 'value': '93.184.216.34'},
+            {'type': 'MX', 'host': '@', 'value': 'mailserver.purelymail.com', 'distance': 10},
+            {'type': 'MX', 'host': '@', 'value': 'mailserver.purelymail.com', 'distance': 10},
+            {'type': 'TXT', 'host': '@', 'value': 'v=spf1 include:_spf.purelymail.com ~all'},
+            {'type': 'TXT', 'host': '@', 'value': '"v=spf1 include:_spf.purelymail.com ~all"'},
+        ]
+        dns_calls = []
+
+        def _fake_dns(cmd, params=None, timeout=15):
+            dns_calls.append((cmd, dict(params or {})))
+            if params and params.get('add_dns_to_current_setting') == '1':
+                raise RuntimeError('Dynadot set_dns2 error: The Dns Settings reached the upper limit.')
+            return {'SetDnsResponse': {'ResponseCode': 0, 'Status': 'success'}}
+
+        with mock.patch.object(dy, 'list_dns_records', return_value={'success': True, 'records': zone}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_dns):
+            healed = dy.add_dns_record(self.DOM_PIM, 'TXT', '@', 'purelymail_ownership_proof=xyz')
+        self.assertTrue(healed['success'])
+        self.assertTrue(healed.get('deduplicated'))
+        self.assertEqual(healed.get('total_records'), 4)
+        self.assertEqual(len(dns_calls), 2)
+        self.assertEqual(dns_calls[0][0], 'set_dns2')
+        self.assertEqual(dns_calls[0][1].get('add_dns_to_current_setting'), '1')
+        self.assertEqual(dns_calls[1][0], 'set_dns2')
+        self.assertNotIn('add_dns_to_current_setting', dns_calls[1][1])
+        rewrite = dns_calls[1][1]
+        types = [rewrite.get(f'main_record_type{i}') for i in range(4)]
+        vals = [rewrite.get(f'main_record{i}') for i in range(4)]
+        self.assertEqual(types, ['a', 'mx', 'txt', 'txt'])
+        self.assertIn('93.184.216.34', vals)
+        self.assertIn('mailserver.purelymail.com', vals)
+        self.assertIn('v=spf1 include:_spf.purelymail.com ~all', vals)
+        self.assertIn('purelymail_ownership_proof=xyz', vals)
+        self.assertIsNone(rewrite.get('main_record_type4'))
+        self.assertEqual(rewrite.get('main_recordx1'), '10')
+
+    def test_atom_html_cleaning_and_already_uploaded_honest_manual(self):
+        from connectors.atom import AtomClient, extract_atom_payload_error
+
+        # (c1) extract_atom_payload_error strips HTML tags and normalizes whitespace
+        cleaned = extract_atom_payload_error({
+            'status': 'error',
+            'message': 'Already uploaded<br/>Please validate or remove the draft<br>then retry',
+        })
+        self.assertEqual(cleaned, 'Already uploaded Please validate or remove the draft then retry')
+        self.assertNotIn('<', cleaned)
+        self.assertNotIn('>', cleaned)
+        cleaned_p = extract_atom_payload_error({'error': '<p>Wrong Domain name</p><br/>'})
+        self.assertEqual(cleaned_p, 'Wrong Domain name')
+
+        self._insert_pim()
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone())
+
+            # (c2) "already uploaded <br/>" -> update price then confirmed read-back -> ok + atom_sync row
+            atom_ok = AtomClient(api_token='tok_already_ok', user_id='301')
+            r_add = mock.MagicMock(status_code=200)
+            r_add.json.return_value = {'message': 'Domain already uploaded<br/>'}
+            r_upd = mock.MagicMock(status_code=200)
+            r_upd.json.return_value = {'status': 'success'}
+            r_rb = mock.MagicMock(status_code=200)
+            r_rb.json.return_value = {
+                'id': 8801, 'domain_name': self.DOM_PIM, 'status': 'Active',
+                'listing_type': 'Standard', 'full_price': 7441, 'selling_price': 7441,
+            }
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_add, r_upd, r_rb]), \
+                 mock.patch.object(crm, 'ATOM', atom_ok):
+                out_ok = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_ok = [s for s in out_ok['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_ok['status'], 'ok')
+            row_ok = conn.execute(
+                "SELECT listing_id FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)
+            ).fetchone()
+            self.assertIsNotNone(row_ok)
+            self.assertEqual(str(row_ok['listing_id']), '8801')
+
+            # (c3) "already uploaded <br/>" + update ok + read-back Pending/Rejected draft
+            # -> honest status 'manual', no raw HTML, no phantom atom_sync row, 'atom' not tagged
+            conn.execute(
+                "INSERT OR REPLACE INTO atom_sync (domain_name, listing_id, status, listing_type, full_price, selling_price, last_synced_at) "
+                "VALUES (?, 'ghost-draft', 'Active', 'Standard', 7441, 7441, '2026-12-21T00:00:00')",
+                (self.DOM_PIM,),
+            )
+            conn.commit()
+            atom_man = AtomClient(api_token='tok_already_man', user_id='302')
+            r_add2 = mock.MagicMock(status_code=200)
+            r_add2.json.return_value = {'message': 'Domain already uploaded<br/>'}
+            r_upd2 = mock.MagicMock(status_code=200)
+            r_upd2.json.return_value = {'status': 'success'}
+            r_rb2 = mock.MagicMock(status_code=200)
+            r_rb2.json.return_value = {
+                'id': 8802, 'domain_name': self.DOM_PIM, 'status': 'Pending',
+                'listing_type': 'Standard', 'full_price': 7441, 'selling_price': 7441,
+            }
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_add2, r_upd2, r_rb2]), \
+                 mock.patch.object(crm, 'ATOM', atom_man):
+                out_man = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_man = [s for s in out_man['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_man['status'], 'manual')
+            self.assertNotIn('<br', mp_man['detail'])
+            self.assertNotIn('<', mp_man['detail'])
+            self.assertIn('Atom dashboard', mp_man['detail'])
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+            mkts = conn.execute("SELECT marketplaces FROM domains WHERE domain_name = ?", (self.DOM_PIM,)).fetchone()[0] or ''
+            self.assertNotIn('atom', mkts)
+
+            # (c4) "already uploaded <br/>" + update fails with wrong domain (old draft not found)
+            # -> honest status 'manual', no raw HTML, no phantom atom_sync row
+            atom_man2 = AtomClient(api_token='tok_already_man2', user_id='303')
+            r_add3 = mock.MagicMock(status_code=200)
+            r_add3.json.return_value = {'message': 'Domain already uploaded<br/>'}
+            r_upd3 = mock.MagicMock(status_code=200)
+            r_upd3.json.return_value = {'message': 'Wrong Domain name in the request'}
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_add3, r_upd3]), \
+                 mock.patch.object(crm, 'ATOM', atom_man2):
+                out_man2 = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=7441.0, min_offer=250.0)
+            mp_man2 = [s for s in out_man2['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp_man2['status'], 'manual')
+            self.assertNotIn('<', mp_man2['detail'])
+            self.assertIn('Atom dashboard', mp_man2['detail'])
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM atom_sync WHERE lower(domain_name) = ?", (self.DOM_PIM,)).fetchone()[0], 0
+            )
+        finally:
+            conn.close()
+
+        # Invariants: 245 routes / 37 tables
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_atom_honest.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+    def test_invariants_245_routes_37_tables(self):
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_final.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+class TestDeployCaproverScriptAndDynadotUnlock(unittest.TestCase):
+    DOM_DY = 'unlock-dynadot-test.com'
+    DOM_AT = 'prev-owner-atom-test.com'
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, 'test_deploy_unlock.db')
+        self.saved_db = crm.DB_PATH
+        crm.DB_PATH = self.db_path
+        conn = sqlite3.connect(self.db_path)
+        try:
+            crm._ensure_schema(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        crm.DB_PATH = self.saved_db
+        self.tmp_dir.cleanup()
+
+    def _insert_domain(self, domain_name, registrar='Dynadot', ns='ns1.dyna-ns.net,ns2.dyna-ns.net'):
+        conn = crm.get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO domains (domain_name, tld, registrar, status, current_nameservers, "
+                "marketplaces, purchase_cost, buy_now_price, min_offer, ns_locked, catchall_status) "
+                "VALUES (?, 'com', ?, 'Actif', ?, '', 25.0, 2500.0, 250.0, 0, 'Active')",
+                (domain_name, registrar, ns),
+            )
+            did = cur.lastrowid
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def test_deploy_caprover_dry_run_tar_whitelist_audit_and_env_example(self):
+        import io
+        import tarfile
+        from pathlib import Path
+        import scripts.deploy_caprover as dc
+
+        # 1. CLI --dry-run runs clean with exit code 0
+        proc = subprocess.run(
+            [sys.executable, '-X', 'utf8', os.path.join(ROOT, 'scripts', 'deploy_caprover.py'),
+             '--dry-run', '--skip-tests', '--app', 'dashboard-crm-domains'],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertIn('[audit] PASSED', proc.stdout)
+
+        # 2. Build in-memory tar and inspect every member
+        tar_bytes, members = dc.build_deploy_tar(Path(ROOT))
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode='r:') as tf:
+            names = [m.name for m in tf.getmembers()]
+        self.assertEqual(sorted(names), sorted(members))
+
+        for req_file in ('captain-definition', 'Dockerfile', 'requirements.txt', 'LICENSE', 'NOTICE', 'app.py'):
+            self.assertIn(req_file, names)
+        for req_dir in ('blueprints/', 'connectors/', 'services/', 'static/', 'templates/'):
+            self.assertTrue(any(n.startswith(req_dir) for n in names), req_dir)
+
+        for n in names:
+            low = n.lower()
+            base = low.rsplit('/', 1)[-1]
+            self.assertFalse(base.startswith('.env'), n)
+            self.assertFalse(base.startswith('portfolio.db'), n)
+            self.assertNotIn('__pycache__', low, n)
+            self.assertFalse(low.endswith('.pyc'), n)
+            self.assertFalse(low.endswith('.pem'), n)
+            self.assertFalse(low.endswith('.key'), n)
+            self.assertFalse(low.startswith('.git'), n)
+            self.assertFalse(low.startswith('tests/'), n)
+            self.assertFalse(low.startswith('docs/'), n)
+            self.assertFalse(low.startswith('backups/'), n)
+            self.assertFalse(low.startswith('logs/'), n)
+
+        # 3. Synthetic forbidden tar members are rejected by audit_tar_bytes
+        for bad_name in ('.env', 'portfolio.db', 'secrets/private.key'):
+            bad_buf = io.BytesIO()
+            with tarfile.open(fileobj=bad_buf, mode='w') as btf:
+                ti = tarfile.TarInfo(name=bad_name)
+                payload = b'x'
+                ti.size = len(payload)
+                btf.addfile(ti, io.BytesIO(payload))
+            with self.assertRaises(RuntimeError):
+                dc.audit_tar_bytes(bad_buf.getvalue())
+
+        # 4. .env.example documents CAPROVER_APP_TOKEN=
+        with open(os.path.join(ROOT, '.env.example'), encoding='utf-8') as f:
+            env_ex = f.read()
+        self.assertIn('CAPROVER_APP_TOKEN=', env_ex)
+
+        # 5. Failing compileall gate blocks deployment with 0 network calls
+        with mock.patch.object(dc, 'run_compileall_gate', side_effect=RuntimeError('syntax boom')), \
+             mock.patch.object(dc.requests, 'request', side_effect=AssertionError('must not call network')):
+            rc = dc.main(['--app', 'dashboard-crm-domains'])
+        self.assertEqual(rc, 1)
+
+    def test_deploy_caprover_mocked_upload_poll_health_and_secret_redaction(self):
+        import contextlib
+        import io
+        import tarfile
+        import scripts.deploy_caprover as dc
+
+        class _Resp:
+            def __init__(self, status_code, payload=None, text=''):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = text or (json.dumps(payload) if payload is not None else '')
+
+            def json(self):
+                return self._payload
+
+        secret_app_tok = 'cap_app_tok_SUPERSECRET_123'
+        calls = []
+
+        def _fake_req_token(method, url, **kwargs):
+            calls.append((method, url, dict(kwargs.get('headers') or {}), kwargs.get('files')))
+            if url.endswith('/api/v2/user/apps/appData/dashboard-crm-domains?detached=1'):
+                return _Resp(200, {'status': 100, 'description': 'Deploy started'})
+            if url.endswith('/api/v2/user/apps/appData/dashboard-crm-domains'):
+                poll_n = sum(1 for m, u, _, _ in calls if m == 'GET' and 'appData' in u)
+                if poll_n == 1:
+                    return _Resp(200, {'status': 100, 'data': {
+                        'isAppBuilding': True, 'isBuildFailed': False,
+                        'logs': {'lines': [f'Step 1 x-captain-app-token={secret_app_tok}']},
+                    }})
+                return _Resp(200, {'status': 100, 'data': {
+                    'isAppBuilding': False, 'isBuildFailed': False,
+                    'logs': {'lines': [f'Step 1 x-captain-app-token={secret_app_tok}', 'Build finished']},
+                }})
+            if url == 'https://crm.example.com/api/health':
+                return _Resp(200, {'status': 'ok'})
+            raise AssertionError(f'Unexpected request: {method} {url}')
+
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        env_tok = {
+            'CAPROVER_URL': 'https://captain.example.com',
+            'CAPROVER_APP_TOKEN': secret_app_tok,
+            'CAPROVER_PASSWORD': '',
+            'APP_URL': 'https://crm.example.com',
+        }
+        with mock.patch.dict(os.environ, env_tok), \
+             mock.patch.object(dc, 'validate_public_url', return_value=True), \
+             mock.patch.object(dc.requests, 'request', side_effect=_fake_req_token), \
+             contextlib.redirect_stdout(out_buf), \
+             contextlib.redirect_stderr(err_buf):
+            rc = dc.main([
+                '--app', 'dashboard-crm-domains',
+                '--skip-tests',
+                '--poll-interval', '0',
+                '--health-interval', '0',
+            ])
+
+        self.assertEqual(rc, 0, err_buf.getvalue() + out_buf.getvalue())
+        combined = out_buf.getvalue() + err_buf.getvalue()
+        self.assertNotIn(secret_app_tok, combined)
+        self.assertIn('[health] OK (200) https://crm.example.com/api/health', combined)
+        upload_call = [c for c in calls if c[0] == 'POST'][0]
+        self.assertEqual(upload_call[2].get('x-captain-app-token'), secret_app_tok)
+        tar_field = upload_call[3]['sourceFile'][1].getvalue()
+        with tarfile.open(fileobj=io.BytesIO(tar_field), mode='r:') as tf:
+            self.assertIn('captain-definition', tf.getnames())
+
+        # Password fallback + redaction + build failure test
+        secret_pwd = 'cap_pwd_SUPERSECRET_456'
+        secret_jwt = 'jwt_tok_SUPERSECRET_789'
+        pwd_calls = []
+
+        def _fake_req_pwd(method, url, **kwargs):
+            pwd_calls.append((method, url, dict(kwargs.get('headers') or {})))
+            if url.endswith('/api/v2/login'):
+                return _Resp(200, {'status': 100, 'data': {'token': secret_jwt}})
+            if url.endswith('/api/v2/user/apps/appData/dashboard-crm-domains?detached=1'):
+                return _Resp(200, {'status': 100})
+            if url.endswith('/api/v2/user/apps/appData/dashboard-crm-domains'):
+                return _Resp(200, {'status': 100, 'data': {
+                    'isAppBuilding': False, 'isBuildFailed': True,
+                    'logs': {'lines': [f'fail password={secret_pwd} token={secret_jwt}']},
+                }})
+            raise AssertionError(f'Unexpected request: {method} {url}')
+
+        out2 = io.StringIO()
+        err2 = io.StringIO()
+        env_pwd = {
+            'CAPROVER_URL': 'https://captain.example.com',
+            'CAPROVER_APP_TOKEN': '',
+            'CAPROVER_PASSWORD': secret_pwd,
+            'APP_URL': '',
+        }
+        with mock.patch.dict(os.environ, env_pwd), \
+             mock.patch.object(dc, 'validate_public_url', return_value=True), \
+             mock.patch.object(dc.requests, 'request', side_effect=_fake_req_pwd), \
+             contextlib.redirect_stdout(out2), \
+             contextlib.redirect_stderr(err2):
+            rc_fail = dc.main([
+                '--app', 'dashboard-crm-domains',
+                '--skip-tests',
+                '--poll-interval', '0',
+            ])
+        self.assertEqual(rc_fail, 1)
+        comb2 = out2.getvalue() + err2.getvalue()
+        self.assertNotIn(secret_pwd, comb2)
+        self.assertNotIn(secret_jwt, comb2)
+        self.assertEqual(pwd_calls[0][1], 'https://captain.example.com/api/v2/login')
+        self.assertEqual(pwd_calls[1][2].get('x-captain-auth'), secret_jwt)
+
+    def test_deploy_caprover_dotenv_silent_load_and_app_token_poll_fallback(self):
+        import contextlib
+        import io
+        import scripts.deploy_caprover as dc
+
+        class _Resp:
+            def __init__(self, status_code, payload=None, text=''):
+                self.status_code = status_code
+                self._payload = payload
+                self.text = text or (json.dumps(payload) if payload is not None else '')
+
+            def json(self):
+                return self._payload
+
+        dotenv_tok = 'cap_dotenv_SECRET_TOKEN_987'
+        dotenv_url = 'https://captain.dotenv.example.com'
+
+        with tempfile.TemporaryDirectory() as td:
+            # Copy minimal whitelisted files so build_deploy_tar succeeds on --root td
+            for fname in ('captain-definition', 'Dockerfile', 'requirements.txt', 'LICENSE', 'NOTICE', 'app.py'):
+                src = os.path.join(ROOT, fname)
+                with open(src, 'rb') as rf, open(os.path.join(td, fname), 'wb') as wf:
+                    wf.write(rf.read())
+            for dname in ('blueprints', 'connectors', 'services', 'static', 'templates'):
+                dpath = os.path.join(td, dname)
+                os.makedirs(dpath, exist_ok=True)
+                with open(os.path.join(dpath, 'placeholder.txt'), 'w', encoding='utf-8') as wf:
+                    wf.write('ok')
+
+            with open(os.path.join(td, '.env'), 'w', encoding='utf-8') as ef:
+                ef.write(f'CAPROVER_URL={dotenv_url}\nCAPROVER_APP_TOKEN={dotenv_tok}\n')
+
+            # 1. Silent .env load + GET /appData status 1106 fallback with app_token -> exit 0
+            def _fake_unauth_appdata(method, url, **kwargs):
+                if url == f'{dotenv_url}/api/v2/user/apps/appData/dashboard-crm-domains?detached=1':
+                    return _Resp(200, {'status': 100, 'description': 'Deploy started'})
+                if url == f'{dotenv_url}/api/v2/user/apps/appData/dashboard-crm-domains':
+                    return _Resp(200, {'status': 1106, 'description': 'Auth token is not valid for this endpoint'})
+                if url == 'https://crm.dotenv.example.com/api/health':
+                    return _Resp(200, {'success': True})
+                raise AssertionError(f'Unexpected request: {method} {url}')
+
+            clean_env = dict(os.environ)
+            for k in ('CAPROVER_URL', 'CAPROVER_APP_TOKEN', 'CAPROVER_PASSWORD', 'CAPROVER_HEALTH_URL', 'APP_URL'):
+                clean_env.pop(k, None)
+
+            out1 = io.StringIO()
+            err1 = io.StringIO()
+            with mock.patch.dict(os.environ, clean_env, clear=True), \
+                 mock.patch.object(dc, 'validate_public_url', return_value=True), \
+                 mock.patch.object(dc.requests, 'request', side_effect=_fake_unauth_appdata), \
+                 contextlib.redirect_stdout(out1), \
+                 contextlib.redirect_stderr(err1):
+                rc_ok = dc.main([
+                    '--root', td,
+                    '--app', 'dashboard-crm-domains',
+                    '--skip-tests',
+                    '--health-url', 'https://crm.dotenv.example.com/api/health',
+                    '--poll-interval', '0',
+                    '--health-interval', '0',
+                ])
+            self.assertEqual(rc_ok, 0, err1.getvalue() + out1.getvalue())
+            comb1 = out1.getvalue() + err1.getvalue()
+            self.assertNotIn(dotenv_tok, comb1)
+            self.assertIn('GET /appData is not authorized for app_token', comb1)
+            self.assertIn('[health] OK (200) https://crm.dotenv.example.com/api/health', comb1)
+
+            # 2. Same status 1106 with password auth still fails with exit 1
+            def _fake_pwd_1106(method, url, **kwargs):
+                if url.endswith('/api/v2/login'):
+                    return _Resp(200, {'status': 100, 'data': {'token': 'jwt_tok_1106'}})
+                if url.endswith('?detached=1'):
+                    return _Resp(200, {'status': 100})
+                if url.endswith('/api/v2/user/apps/appData/dashboard-crm-domains'):
+                    return _Resp(200, {'status': 1106, 'description': 'Not authorized'})
+                raise AssertionError(f'Unexpected request: {method} {url}')
+
+            pwd_env = dict(os.environ)
+            pwd_env['CAPROVER_URL'] = dotenv_url
+            pwd_env['CAPROVER_APP_TOKEN'] = ''
+            pwd_env['CAPROVER_PASSWORD'] = 'pwd_super_secret_1106'
+            out2 = io.StringIO()
+            err2 = io.StringIO()
+            with mock.patch.dict(os.environ, pwd_env, clear=True), \
+                 mock.patch.object(dc, 'validate_public_url', return_value=True), \
+                 mock.patch.object(dc.requests, 'request', side_effect=_fake_pwd_1106), \
+                 contextlib.redirect_stdout(out2), \
+                 contextlib.redirect_stderr(err2):
+                rc_fail = dc.main([
+                    '--root', td,
+                    '--app', 'dashboard-crm-domains',
+                    '--skip-tests',
+                    '--poll-interval', '0',
+                ])
+            self.assertEqual(rc_fail, 1)
+            comb2 = out2.getvalue() + err2.getvalue()
+            self.assertNotIn('pwd_super_secret_1106', comb2)
+            self.assertNotIn('jwt_tok_1106', comb2)
+
+    def test_dynadot_set_for_sale_unlock_retry_and_manual_fallback(self):
+        from connectors.registrars import DynadotAdapter
+
+        self._insert_domain(self.DOM_DY, registrar='Dynadot')
+        dy = DynadotAdapter()
+
+        # 1. Unlock succeeds -> single retry of set_for_sale succeeds (unlocked_for_sale=True)
+        api_seq = []
+
+        def _fake_unlock_ok(cmd, params=None, timeout=15):
+            api_seq.append(cmd)
+            if cmd == 'set_for_sale' and api_seq.count('set_for_sale') == 1:
+                raise RuntimeError('Dynadot set_for_sale error: Please unlock your domain firstly')
+            if cmd == 'unlock_domain':
+                return {'UnlockDomainResponse': {'ResponseCode': 0, 'Status': 'success'}}
+            return {'SetForSaleResponse': {'ResponseCode': 0, 'Status': 'success'}}
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_unlock_ok):
+            res_ok = dy.set_for_sale(self.DOM_DY, 2500.0, min_offer_price=250.0)
+        self.assertTrue(res_ok['success'])
+        self.assertTrue(res_ok['unlocked_for_sale'])
+        self.assertEqual(api_seq, ['set_for_sale', 'unlock_domain', 'set_for_sale'])
+
+        # 2. _omni_list_single_domain propagates unlocked success -> ok + dynadot_sync row
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_DY,)).fetchone())
+            api_seq.clear()
+            with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+                 mock.patch.object(dy, 'check_api_status', return_value={'status': 'ok'}), \
+                 mock.patch.object(dy, '_call_api3', side_effect=_fake_unlock_ok), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy)):
+                out_ok = crm._omni_list_single_domain(conn, dom, target_mps=['dynadot'], buy_now=2500.0, min_offer=250.0)
+            step_ok = [s for s in out_ok['steps'] if s['step'] == 'mp_dynadot'][0]
+            self.assertEqual(step_ok['status'], 'ok')
+            self.assertIn('auto-unlocked', step_ok['detail'])
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM dynadot_sync WHERE lower(domain_name) = ?", (self.DOM_DY,)).fetchone()[0], 1
+            )
+
+            # 3. Account Security PIN / 15-day Auction Lock blocks unlock -> honest manual_required
+            conn.execute("DELETE FROM dynadot_sync WHERE lower(domain_name) = ?", (self.DOM_DY,))
+            conn.execute("UPDATE domains SET marketplaces = '' WHERE domain_name = ?", (self.DOM_DY,))
+            conn.commit()
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_DY,)).fetchone())
+
+            blocked_seq = []
+
+            def _fake_unlock_blocked(cmd, params=None, timeout=15):
+                blocked_seq.append(cmd)
+                if cmd == 'set_for_sale':
+                    raise RuntimeError('Dynadot set_for_sale error: Please unlock your domain firstly')
+                if cmd == 'unlock_domain':
+                    raise RuntimeError('Dynadot unlock_domain error: Account Security PIN lock active')
+                raise AssertionError(f'Unexpected command: {cmd}')
+
+            with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+                 mock.patch.object(dy, '_call_api3', side_effect=_fake_unlock_blocked):
+                res_man = dy.set_for_sale(self.DOM_DY, 2500.0, min_offer_price=250.0)
+            self.assertFalse(res_man['success'])
+            self.assertTrue(res_man['manual_required'])
+            self.assertEqual(blocked_seq, ['set_for_sale', 'unlock_domain'])
+            self.assertIn(
+                'Unlock domain / Account Security PIN in Dynadot -> Manage Domains -> Unlock Domains, then retry',
+                res_man['detail'],
+            )
+
+            with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+                 mock.patch.object(dy, 'check_api_status', return_value={'status': 'ok'}), \
+                 mock.patch.object(dy, '_call_api3', side_effect=_fake_unlock_blocked), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy)):
+                out_man = crm._omni_list_single_domain(conn, dom, target_mps=['dynadot'], buy_now=2500.0, min_offer=250.0)
+            step_man = [s for s in out_man['steps'] if s['step'] == 'mp_dynadot'][0]
+            self.assertEqual(step_man['status'], 'manual')
+            self.assertIn('Manage Domains -> Unlock Domains', step_man['detail'])
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM dynadot_sync WHERE lower(domain_name) = ?", (self.DOM_DY,)).fetchone()[0], 0
+            )
+            mkts = conn.execute("SELECT marketplaces FROM domains WHERE domain_name = ?", (self.DOM_DY,)).fetchone()[0] or ''
+            self.assertNotIn('dynadot', mkts)
+
+            # _apply_sales_lander_v2 also surfaces manual status on manual_required
+            with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+                 mock.patch.object(dy, 'check_api_status', return_value={'status': 'ok'}), \
+                 mock.patch.object(dy, 'get_domain_info', return_value={'nameservers': ['ns1.dyna-ns.net', 'ns2.dyna-ns.net']}), \
+                 mock.patch.object(dy, '_call_api3', side_effect=_fake_unlock_blocked), \
+                 mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: dy)):
+                l_res = crm._apply_sales_lander_v2(conn, dom, 'dynadot', strategy='dns_safe')
+            dy_l_steps = [s for s in (l_res.get('steps') or []) if s.get('step') == 'dynadot_lander']
+            self.assertTrue(dy_l_steps and dy_l_steps[0]['status'] == 'manual', l_res)
+        finally:
+            conn.close()
+
+    def test_atom_already_uploaded_previous_owner_message_and_invariants(self):
+        from connectors.atom import AtomClient
+
+        self._insert_domain(self.DOM_AT, registrar='Dynadot')
+        conn = crm.get_db()
+        try:
+            dom = dict(conn.execute("SELECT * FROM domains WHERE domain_name = ?", (self.DOM_AT,)).fetchone())
+            atom = AtomClient(api_token='tok_prev', user_id='404')
+            r_add = mock.MagicMock(status_code=200)
+            r_add.json.return_value = {'message': 'Domain already uploaded<br/>'}
+            r_upd = mock.MagicMock(status_code=200)
+            r_upd.json.return_value = {'message': 'Wrong Domain name in the request'}
+            with mock.patch('connectors.atom.requests.get', side_effect=[r_add, r_upd]), \
+                 mock.patch.object(crm, 'ATOM', atom):
+                out = crm._omni_list_single_domain(conn, dom, target_mps=['atom'], buy_now=2500.0, min_offer=250.0)
+            mp = [s for s in out['steps'] if s['step'] == 'mp_atom'][0]
+            self.assertEqual(mp['status'], 'manual')
+            self.assertIn('Atom dashboard', mp['detail'])
+            self.assertIn('previous owner', mp['detail'])
+            self.assertIn('Atom Support', mp['detail'])
+            self.assertIn('TXT', mp['detail'])
+            self.assertNotIn('<', mp['detail'])
+            self.assertNotIn('>', mp['detail'])
+        finally:
+            conn.close()
+
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_deploy_unlock.db')
+            inv_conn = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(inv_conn)
+                tbls = inv_conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                inv_conn.close()
+
+    def test_dynadot_get_dns_real_nameserversettings_maindomains_and_upper_limit_guard(self):
+        from connectors.registrars import DynadotAdapter
+
+        dy = DynadotAdapter()
+        real_get_dns = {
+            'GetDnsResponse': {
+                'ResponseCode': 0,
+                'Status': 'success',
+                'GetDns': {
+                    'NameServerSettings': {
+                        'Type': 'Dynadot DNS',
+                        'MainDomains': [
+                            {'RecordType': 'A', 'Value': '93.184.216.34'},
+                            {'RecordType': 'TXT', 'Value': 'tok-1'},
+                            {'RecordType': 'TXT', 'Value': 'tok-1'},
+                        ],
+                        'SubDomains': [
+                            {'Subhost': 'www', 'RecordType': 'A', 'Value': '93.184.216.34'},
+                        ],
+                        'TTL': '300',
+                    }
+                },
+            }
+        }
+
+        # 1. Real NameServerSettings.MainDomains + SubDomains parsing
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', return_value=real_get_dns):
+            parsed = dy.list_dns_records('pimcenter.com')
+        recs = parsed['records']
+        self.assertEqual(len(recs), 4)
+        self.assertIn({'type': 'A', 'host': '@', 'name': '@', 'value': '93.184.216.34', 'distance': None}, recs)
+        self.assertIn({'type': 'A', 'host': 'www', 'name': 'www', 'value': '93.184.216.34', 'distance': None}, recs)
+        self.assertEqual(sum(1 for r in recs if r['type'] == 'TXT' and r['value'] == 'tok-1'), 2)
+
+        # 2. Duplicate TXT detection avoids set_dns2 call
+        set_calls = []
+
+        def _fake_dup_check(cmd, params=None, timeout=15):
+            if cmd == 'get_dns':
+                return real_get_dns
+            set_calls.append((cmd, dict(params or {})))
+            return {'SetDnsResponse': {'ResponseCode': 0}}
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_dup_check):
+            dup_res = dy.add_dns_record('pimcenter.com', 'TXT', '@', 'tok-1')
+        self.assertTrue(dup_res.get('already_present'))
+        self.assertEqual(set_calls, [])
+
+        # 3. Upper-limit deduplication rewrite preserves A @, A www, single tok-1, and adds tok-2
+        rewrite_calls = []
+
+        def _fake_upper_limit(cmd, params=None, timeout=15):
+            if cmd == 'get_dns':
+                return real_get_dns
+            if cmd == 'set_dns2' and (params or {}).get('add_dns_to_current_setting') == '1':
+                raise RuntimeError('Dynadot set_dns2 error: Could not add DNS for pimcenter.comThe Dns Settings reached the upper limit.')
+            if cmd == 'set_dns2':
+                rewrite_calls.append(dict(params or {}))
+                return {'SetDnsResponse': {'ResponseCode': 0}}
+            raise AssertionError(f'Unexpected cmd: {cmd}')
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_upper_limit):
+            dedup_res = dy.add_dns_record('pimcenter.com', 'TXT', '@', 'tok-2')
+        self.assertTrue(dedup_res.get('deduplicated'))
+        self.assertEqual(len(rewrite_calls), 1)
+        rw = rewrite_calls[0]
+        self.assertNotIn('add_dns_to_current_setting', rw)
+        # Main records: A @ -> 93.184.216.34, TXT tok-1 (deduped once), TXT tok-2
+        main_pairs = [
+            (rw.get(f'main_record_type{i}'), rw.get(f'main_record{i}'))
+            for i in range(5)
+            if f'main_record_type{i}' in rw
+        ]
+        self.assertEqual(main_pairs, [('a', '93.184.216.34'), ('txt', 'tok-1'), ('txt', 'tok-2')])
+        self.assertEqual(rw.get('subdomain0'), 'www')
+        self.assertEqual(rw.get('sub_record_type0'), 'a')
+        self.assertEqual(rw.get('sub_record0'), '93.184.216.34')
+
+        # 4. Fail-loud safety guard: upper limit with empty/unrecognized get_dns NEVER wipes zone
+        empty_rewrite_calls = []
+
+        def _fake_empty_upper_limit(cmd, params=None, timeout=15):
+            if cmd == 'get_dns':
+                return {'GetDnsResponse': {'ResponseCode': 0, 'Status': 'success', 'GetDns': {}}}
+            if cmd == 'set_dns2' and (params or {}).get('add_dns_to_current_setting') == '1':
+                raise RuntimeError('Dynadot set_dns2 error: The Dns Settings reached the upper limit.')
+            empty_rewrite_calls.append((cmd, dict(params or {})))
+            return {'SetDnsResponse': {'ResponseCode': 0}}
+
+        with mock.patch.dict(os.environ, {'DYNADOT_API_KEY': 'dy-key'}), \
+             mock.patch.object(dy, '_call_api3', side_effect=_fake_empty_upper_limit):
+            with self.assertRaises(RuntimeError):
+                dy.add_dns_record('pimcenter.com', 'TXT', '@', 'tok-3')
+        self.assertEqual(empty_rewrite_calls, [])
+
+    def test_probe_single_scheme_retries_transient_dns_validation_without_false_ssrf(self):
+        self._insert_domain('pimcenter.com', registrar='Dynadot')
+        conn = crm.get_db()
+        try:
+            conn.execute("UPDATE domains SET sales_lander = 'sovereign' WHERE domain_name = 'pimcenter.com'")
+            conn.commit()
+        finally:
+            conn.close()
+
+        client = make_authed_client()
+        val_calls = {'n': 0}
+
+        def _flaky_validate(url):
+            val_calls['n'] += 1
+            # 1st call (pre-flight 2) passes; 2nd call (_probe_single_scheme https hop 0)
+            # simulates transient DNS gaierror; 3rd call (retry) + 4th call (http) pass.
+            if val_calls['n'] == 2:
+                raise ValueError('Non-public hostname (loopback/RFC1918/metadata) is not allowed')
+            return True
+
+        ok_resp = SimpleNamespace(
+            status_code=200,
+            url='https://pimcenter.com/',
+            headers={'X-Served-By': 'DomainHub-Sovereign-Lander'},
+            text='<html>Sovereign Lander</html>',
+            close=lambda: None,
+        )
+
+        with mock.patch('blueprints.portfolio._resolve_apex_dns_ips', return_value=(['93.184.216.34'], None)), \
+             mock.patch('blueprints.portfolio._validate_probe_url', side_effect=_flaky_validate), \
+             mock.patch('blueprints.portfolio.requests.get', return_value=ok_resp):
+            r_ok = client.post(
+                '/api/domain/pimcenter.com/test_sales_lander',
+                headers=hdrs(),
+                json={'lander': 'sovereign'},
+            )
+        self.assertEqual(r_ok.status_code, 200)
+        j_ok = r_ok.get_json()
+        self.assertEqual(j_ok['verdict'], 'ok', j_ok)
+        self.assertIn('COMPLIANT:', j_ok['message'])
+        self.assertTrue(j_ok['ok'])
+        self.assertGreaterEqual(val_calls['n'], 3)
+
+        # Persistent non-public IP still fails closed as ssrf_blocked
+        with mock.patch('blueprints.portfolio._resolve_apex_dns_ips', return_value=(['127.0.0.1'], None)), \
+             mock.patch('blueprints.portfolio._validate_probe_url', side_effect=ValueError('Non-public')), \
+             mock.patch('blueprints.portfolio.requests.get') as m_net:
+            r_priv = client.post(
+                '/api/domain/pimcenter.com/test_sales_lander',
+                headers=hdrs(),
+                json={'lander': 'sovereign'},
+            )
+        m_net.assert_not_called()
+        j_priv = r_priv.get_json()
+        self.assertEqual(j_priv['verdict'], 'error')
+        self.assertEqual(j_priv['diagnosis']['code'], 'ssrf_blocked')
+
+
+class TestWinoV2PipelineNoBareTldAndCombinerUx(unittest.TestCase):
+    """WINO-V2-OVERHAUL: bare-TLD elimination, strict candidate validation,
+    JSON WinOError hardening, news pipeline freshness/dedup/noise/budget,
+    read-only in_portfolio tagging, Free Domain Combiner-inspired table UX,
+    bounded WHOIS pool, and 245/37/A11y invariants."""
+
+    NEWS_ENV_KEYS = ("MEDIASTACK_API_KEY", "GNEWS_API_KEY", "NEWSAPI_KEY",
+                     "CURRENTS_API_KEY", "NEWSDATA_API_KEY", "apikey_newsdata")
+
+    def setUp(self):
+        import wino as wino_mod
+        self.wino = wino_mod
+        self._saved_mock = os.environ.get('WINO_GEMINI_MOCK')
+        self._saved_data_dir = os.environ.get('CRM_DATA_DIR')
+        self._saved_news = {k: os.environ.get(k) for k in self.NEWS_ENV_KEYS}
+        os.environ.pop('WINO_GEMINI_MOCK', None)
+        for k in self.NEWS_ENV_KEYS:
+            os.environ.pop(k, None)
+        self.wino.quotas.reset()
+
+    def tearDown(self):
+        if self._saved_mock is None:
+            os.environ.pop('WINO_GEMINI_MOCK', None)
+        else:
+            os.environ['WINO_GEMINI_MOCK'] = self._saved_mock
+        if self._saved_data_dir is None:
+            os.environ.pop('CRM_DATA_DIR', None)
+        else:
+            os.environ['CRM_DATA_DIR'] = self._saved_data_dir
+        for k, v in self._saved_news.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.wino.quotas.reset()
+
+    def test_generate_domains_rejects_bare_tld_invalid_items_and_deduplicates(self):
+        long_label = ('a' * 64) + '.com'
+        too_long = (('b' * 60) + '.') * 4 + ('c' * 20) + '.com'
+        fake_payload = {
+            'executiveSummary': 'B2B AI infrastructure trend',
+            'extractedTrends': ['Agentic Cloud'],
+            'domains': [
+                'not-a-dict',
+                None,
+                123,
+                {'domain': ''},
+                {'domain': '.com'},
+                {'domain': '.net'},
+                {'domain': 'ab.com'},
+                {'domain': 'com.com'},
+                {'domain': 'com'},
+                {'domain': 'foo..bar.com'},
+                {'domain': '.leading.com'},
+                {'domain': 'trailing.com.'},
+                {'domain': long_label},
+                {'domain': too_long},
+                {'domain': 'trademarked.com', 'trademark_risk': 'high', 'reasoning': 'tm'},
+                {'domain': 'AgentGrid.com', 'reasoning': 'First entry', 'trendTopic': 'AI Agents'},
+                {'domain': 'agentgrid.com', 'reasoning': 'Duplicate entry', 'trendTopic': 'AI Agents'},
+                {'domain': 'validops.io', 'reasoning': 'Cross TLD normalized', 'trendTopic': 'DevOps'},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            os.environ['CRM_DATA_DIR'] = td
+            with mock.patch.object(
+                self.wino,
+                'call_llm_structured_json',
+                return_value=(fake_payload, 'openai', 'gpt-test'),
+            ):
+                res = self.wino.generate_domains(
+                    'digest',
+                    max_words=2,
+                    tld='.com',
+                    domain_count=10,
+                    evaluate_typesafe=False,
+                )
+        names = [d['domain'] for d in res['domains']]
+        self.assertEqual(names, ['agentgrid.com', 'validops.com'])
+        self.assertNotIn('.com', names)
+        self.assertNotIn('com.com', names)
+        # 14 invalid/non-dict entries: 3 non-dicts + 11 invalid names
+        self.assertEqual(res['rejected_invalid_count'], 14)
+        self.assertEqual(res['filtered_high_risk_count'], 1)
+        self.assertEqual(res['domains'][0]['reasoning'], 'First entry')
+
+    def test_parse_llm_json_malformed_or_non_object_raises_wino_error_and_http_400(self):
+        from wino import WinOError
+        for bad in ('', 'not json at all', '{broken: json', '[1, 2, 3]', 'null', '"hello"'):
+            with self.assertRaises(WinOError, msg=f'expected WinOError for {bad!r}'):
+                self.wino._parse_llm_json(bad)
+
+        ok = self.wino._parse_llm_json('```json\n{"executiveSummary":"ok","domains":[]}\n```')
+        self.assertEqual(ok['executiveSummary'], 'ok')
+
+        import blueprints.ai as bp_ai
+        c = make_authed_client()
+        with mock.patch.object(bp_ai, 'wino_generate', side_effect=WinOError('AI response not parseable as JSON.')):
+            r = c.post('/api/wino/generate', headers=hdrs(), json={'tld': '.com'})
+        self.assertEqual(r.status_code, 400)
+        j = r.get_json() or {}
+        self.assertFalse(j.get('success'))
+        self.assertIn('not parseable as JSON', j.get('error', ''))
+
+    def test_generate_domains_marks_in_portfolio_readonly(self):
+        fake_payload = {
+            'executiveSummary': 'Summary',
+            'extractedTrends': ['Cloud'],
+            'domains': [
+                {'domain': 'OwnedBrand.com', 'reasoning': 'Owned', 'trendTopic': 'Cloud'},
+                {'domain': 'FreshCandidate.com', 'reasoning': 'New', 'trendTopic': 'Cloud'},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            db_file = os.path.join(td, 'portfolio.db')
+            conn = sqlite3.connect(db_file)
+            conn.execute('CREATE TABLE domains (id INTEGER PRIMARY KEY, domain_name TEXT)')
+            conn.execute("INSERT INTO domains (domain_name) VALUES ('ownedbrand.com')")
+            conn.commit()
+            conn.close()
+
+            os.environ['CRM_DATA_DIR'] = td
+            with mock.patch.object(
+                self.wino,
+                'call_llm_structured_json',
+                return_value=(fake_payload, 'openai', 'gpt-test'),
+            ):
+                res = self.wino.generate_domains(
+                    'digest',
+                    max_words=2,
+                    tld='.com',
+                    domain_count=6,
+                    evaluate_typesafe=False,
+                )
+            by_name = {d['domain']: d for d in res['domains']}
+            self.assertTrue(by_name['ownedbrand.com']['in_portfolio'])
+            self.assertFalse(by_name['freshcandidate.com']['in_portfolio'])
+            # Verify read-only: portfolio rows unchanged and DB file removable cleanly
+            check_conn = sqlite3.connect(db_file)
+            cnt = check_conn.execute('SELECT COUNT(*) FROM domains').fetchone()[0]
+            check_conn.close()
+            self.assertEqual(cnt, 1)
+
+    def test_news_pipeline_freshness_dedup_noise_and_budget_cap(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        fresh_ts = (now - timedelta(hours=2)).isoformat()
+        stale_ts = (now - timedelta(days=10)).isoformat()
+        long_desc = 'Enterprise AI automation infrastructure deployment. ' + ('word ' * 120)
+
+        articles = [
+            {
+                'title': 'Stale Cloud Merger Report',
+                'description': 'Old enterprise software report from 10 days ago.',
+                'source': 'OldSrc',
+                'publishedAt': stale_ts,
+                'url': 'https://news.example.com/stale-cloud',
+            },
+            {
+                'title': 'Premier League Striker Scores Hat Trick in Derby',
+                'description': 'Football match recap and goalkeeper highlights.',
+                'source': 'SportSrc',
+                'publishedAt': fresh_ts,
+                'url': 'https://sport.example.com/match-1',
+            },
+            {
+                'title': 'Autonomous AI Agents Transform Supply Chain Logistics - Reuters',
+                'description': 'Short note',
+                'source': 'WireA',
+                'publishedAt': fresh_ts,
+                'url': 'https://www.reuters.example.com/ai-supply?utm_source=x&id=9',
+            },
+            {
+                'title': 'Autonomous AI Agents Transform Supply Chain Logistics',
+                'description': long_desc,
+                'source': 'WireB',
+                'publishedAt': fresh_ts,
+                'url': 'https://reuters.example.com/ai-supply/?id=9&fbclid=abc',
+            },
+        ]
+        for i in range(45):
+            articles.append({
+                'title': f'Regional Manufacturing Update {i}',
+                'description': f'Quarterly industrial shipment summary number {i}.',
+                'source': 'BizWire',
+                'publishedAt': fresh_ts,
+                'url': f'https://biz.example.com/deal-{i}',
+            })
+
+        saved_key = os.environ.get('GNEWS_API_KEY')
+        os.environ['GNEWS_API_KEY'] = 'test-gnews-key'
+        orig_get = self.wino.requests.get
+        try:
+            class _FakeNewsResp:
+                status_code = 200
+                reason = 'OK'
+
+                def json(self_inner):
+                    return {
+                        'articles': [
+                            {
+                                'title': a['title'],
+                                'description': a['description'],
+                                'source': {'name': a['source']},
+                                'publishedAt': a['publishedAt'],
+                                'url': a['url'],
+                            }
+                            for a in articles
+                        ]
+                    }
+
+            self.wino.requests.get = lambda *a, **kw: _FakeNewsResp()
+            res = self.wino.fetch_and_aggregate_news('24h', 'light')
+        finally:
+            self.wino.requests.get = orig_get
+            if saved_key is None:
+                os.environ.pop('GNEWS_API_KEY', None)
+            else:
+                os.environ['GNEWS_API_KEY'] = saved_key
+
+        titles = [a['title'] for a in res['articles']]
+        self.assertNotIn('Stale Cloud Merger Report', titles)
+        self.assertNotIn('Premier League Striker Scores Hat Trick in Derby', titles)
+        self.assertGreaterEqual(res['filtered_stale_count'], 1)
+        self.assertGreaterEqual(res['filtered_noise_count'], 1)
+        # Dedup kept the richer description version of the AI supply-chain story
+        ai_hits = [a for a in res['articles'] if 'Autonomous AI Agents' in a['title']]
+        self.assertEqual(len(ai_hits), 1)
+        self.assertGreater(len(ai_hits[0]['description']), 20)
+        # Budget cap (<= 35) and truncated Summary <= 320 chars in aggregated_text
+        self.assertLessEqual(len(res['articles']), 35)
+        for line in res['aggregated_text'].splitlines():
+            if line.startswith('Summary: '):
+                self.assertLessEqual(len(line[len('Summary: '):]), 320)
+        # Strengthened prompt instructions
+        self.assertIn('Non-Empty SLD', self.wino._GEMINI_SYSTEM)
+        self.assertIn('NEVER return a bare TLD', self.wino._GEMINI_SYSTEM)
+
+    def test_wino_whois_invalid_domain_returns_error_status_no_network(self):
+        with mock.patch.object(self.wino, '_doh_lookup', side_effect=AssertionError('no DoH expected')), \
+             mock.patch.object(self.wino, '_direct_rdap_lookup', side_effect=AssertionError('no RDAP expected')):
+            for bad in ('', '.com', 'foo..com', ('x' * 64) + '.com'):
+                out = self.wino.wino_whois(bad)
+                self.assertEqual(out['status'], 'error', bad)
+                self.assertFalse(out['available'], bad)
+
+    def test_tab_wino_combiner_ux_bounded_pool_and_invariants(self):
+        with open(os.path.join(ROOT, 'templates', 'partials', '_tab_wino.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        expected_tokens = (
+            'window.WINO_HUNTER_STATE',
+            'id="wino-res-badge-total"',
+            'id="wino-res-badge-avail"',
+            'id="wino-res-badge-taken"',
+            'id="wino-res-badge-unknown"',
+            'id="wino-res-badge-unchecked"',
+            'id="wino-res-badge-portfolio"',
+            'id="wino-res-status-filter"',
+            'id="wino-res-search"',
+            'id="wino-res-sort"',
+            'id="wino-res-avail-only"',
+            'for="wino-res-avail-only"',
+            'id="wino-check-all-btn"',
+            'id="wino-check-all-progress"',
+            'id="wino-export-csv-btn"',
+            'id="wino-results-tbody"',
+            'class="dh-wino-res-table"',
+            'WINO_WHOIS_CONCURRENCY = 3',
+            'return fetch("/api/wino/whois?domain="',
+            'classifyWinoWhoisResult',
+            'availStatus === "invalid"',
+            'data-wino-check-idx',
+            'data-wino-jev-idx',
+            'data-wino-add-idx',
+            'dh-wino-res-btn-disabled',
+            'exportWinoAvailableCsv',
+        )
+        for tok in expected_tokens:
+            self.assertIn(tok, tpl, f'missing UI token: {tok}')
+
+        # Route & table invariants
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_v2.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tbls = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                tc.close()
+
+        # Global A11y 0/0/0/0 check via TestRemediationR4ApiTestsAndA11y
+        TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        ).test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+
+class TestCloudflareNsUnlockablePolicy(unittest.TestCase):
+    """TDD suite for operator-controlled Cloudflare NS lock (ns_locked=0/1)."""
+
+    USER = 'cf-unlock-tester'
+    DOM_CF = 'cf-unlock-policy.example'
+    DOM_CF_NEW = 'cf-unlock-new.example'
+    DOM_OUTAGE = 'cf-outage-noncf.example'
+
+    def setUp(self):
+        self._cleanup()
+
+    def tearDown(self):
+        self._cleanup()
+
+    def _cleanup(self):
+        conn = crm.get_db()
+        try:
+            for d in (self.DOM_CF, self.DOM_CF_NEW, self.DOM_OUTAGE):
+                conn.execute("DELETE FROM domains WHERE domain_name = ?", (d,))
+                conn.execute("DELETE FROM assistant_actions WHERE domain = ?", (d,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _insert(self, name, registrar='Porkbun', dns_provider='Cloudflare',
+                ns='a.ns.cloudflare.com,b.ns.cloudflare.com', base_ns='curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com',
+                ns_locked=1, records_unlocked=0):
+        conn = crm.get_db()
+        try:
+            cur = conn.execute(
+                "INSERT INTO domains (domain_name, tld, status, registrar, dns_provider, "
+                "current_nameservers, base_nameservers, ns_locked, records_unlocked, "
+                "buy_now_price, target_price, floor_price, min_offer) "
+                "VALUES (?, '.example', 'Actif', ?, ?, ?, ?, ?, ?, 1500.0, 1200.0, 800.0, 400.0)",
+                (name, registrar, dns_provider, ns, base_ns, ns_locked, records_unlocked),
+            )
+            conn.commit()
+            return cur.lastrowid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _fake_cf(zones_by_name=None, raises=False):
+        zones = zones_by_name or {}
+        cf = mock.MagicMock()
+        cf.is_configured.return_value = True
+        if raises:
+            cf.find_zone.side_effect = RuntimeError('cf timeout')
+            cf.list_zones.side_effect = RuntimeError('cf timeout')
+        else:
+            cf.find_zone.side_effect = lambda d: zones.get(str(d).lower())
+            cf.list_zones.return_value = list(zones.values())
+        cf.add_record.return_value = {'id': 'rec-1', 'type': 'A', 'content': '1.2.3.4'}
+        cf.ensure_txt_record.return_value = {'id': 'txt-1'}
+        cf._qualify_record_name.side_effect = lambda d, h: d if h in ('', '@') else f'{h}.{d}'
+        return cf
+
+    @staticmethod
+    def _fake_adapter(reg_name='Porkbun'):
+        ad = mock.MagicMock()
+        ad.name = reg_name
+        ad.is_configured.return_value = True
+        ad.check_api_status.return_value = {'status': 'ok'}
+        ad.get_domain_info.return_value = {'success': True, 'nameservers': ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']}
+        ad.list_nameservers.return_value = {'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}
+        ad.set_nameservers.return_value = {'success': True}
+        ad.list_dns_records.return_value = {'records': []}
+        return ad
+
+    def test_first_discovery_defaults_locked_and_autoheal_never_relocks(self):
+        did = self._insert(self.DOM_CF_NEW, dns_provider=None, ns='', ns_locked=0)
+        zone = {'id': 'z-new', 'name': self.DOM_CF_NEW, 'status': 'active',
+                'name_servers': ['collins.ns.cloudflare.com', 'peyton.ns.cloudflare.com']}
+        cf = self._fake_cf({self.DOM_CF_NEW: zone})
+        with mock.patch.object(crm, 'CLOUDFLARE', cf):
+            crm._cf_persist_autoheal(did, 'collins.ns.cloudflare.com, peyton.ns.cloudflare.com')
+        conn = crm.get_db()
+        try:
+            r1 = conn.execute("SELECT dns_provider, ns_locked FROM domains WHERE id = ?", (did,)).fetchone()
+            self.assertEqual(r1['dns_provider'], 'Cloudflare')
+            self.assertEqual(r1['ns_locked'], 1)
+            conn.execute("UPDATE domains SET ns_locked = 0 WHERE id = ?", (did,))
+            conn.commit()
+        finally:
+            conn.close()
+        with mock.patch.object(crm, 'CLOUDFLARE', cf):
+            crm._cf_persist_autoheal(did, 'collins.ns.cloudflare.com, peyton.ns.cloudflare.com')
+        conn = crm.get_db()
+        try:
+            r2 = conn.execute("SELECT ns_locked FROM domains WHERE id = ?", (did,)).fetchone()
+            self.assertEqual(r2['ns_locked'], 0, 'autoheal must never overwrite explicit ns_locked=0 -> 1')
+        finally:
+            conn.close()
+
+    def test_policy_and_display_labels_reflect_unlocked_cf(self):
+        pol_locked = crm._resolve_domain_dns_policy({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com',
+            'ns_locked': 1, 'records_unlocked': 0,
+        })
+        self.assertIs(pol_locked['is_cloudflare'], True)
+        self.assertIs(pol_locked['effective_ns_locked'], True)
+        pol_unlocked = crm._resolve_domain_dns_policy({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com',
+            'ns_locked': 0, 'records_unlocked': 1,
+        })
+        self.assertIs(pol_unlocked['is_cloudflare'], True)
+        self.assertIs(pol_unlocked['effective_ns_locked'], False)
+        self.assertIs(pol_unlocked['effective_records_unlocked'], True)
+        self.assertEqual(pol_unlocked['effective_dns_route'], 'Cloudflare API')
+
+        disp_lk = crm._resolve_sales_lander_display({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 1,
+        })
+        disp_un = crm._resolve_sales_lander_display({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 0,
+        })
+        self.assertEqual(disp_lk['lander_active_label'], 'Active Website (Cloudflare - NS Locked)')
+        self.assertEqual(disp_un['lander_active_label'], 'Active Website (Cloudflare - NS Unlocked)')
+
+    def test_ns_mutations_and_fail_closed_outage_contract(self):
+        did_cf = self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
+        did_out = self._insert(self.DOM_OUTAGE, dns_provider=None, ns='curitiba.ns.porkbun.com', ns_locked=0)
+        c = make_authed_client()
+        boom_cf = self._fake_cf(raises=True)
+        import blueprints.dns as bp_dns
+        import blueprints.registrars as bp_reg
+        import blueprints.domains as bp_dom
+        with mock.patch.object(crm, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', boom_cf):
+            # Fail-closed when CF API raises on non-CF DB row
+            self.assertEqual(c.put(f'/api/dns/nameservers/{did_out}', headers=hdrs(),
+                                   json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}).status_code, 403)
+            # Locked CF domain returns 403 on all NS mutation endpoints
+            self.assertEqual(c.put(f'/api/dns/nameservers/{did_cf}', headers=hdrs(),
+                                   json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}).status_code, 403)
+            self.assertEqual(c.put(f'/api/dns/base_ns/{did_cf}', headers=hdrs(),
+                                   json={'nameservers': ['curitiba.ns.porkbun.com']}).status_code, 403)
+            self.assertEqual(c.post(f'/api/dns/restore_base/{did_cf}', headers=hdrs(), json={}).status_code, 403)
+            self.assertEqual(c.post('/api/registrar/set_nameservers', headers=hdrs(),
+                                    json={'domain_id': did_cf, 'nameservers': 'ns1.afternic.com,ns2.afternic.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/domains/{did_cf}/restore_ns', headers=hdrs(), json={}).status_code, 403)
+
+        # Unlock CF NS -> NS mutations succeed and update dns_provider away from Cloudflare
+        r_unl = c.post(f'/api/domains/{self.DOM_CF}/ns-lock', headers=hdrs(), json={'ns_locked': 0, 'records_unlocked': 0})
+        self.assertEqual(r_unl.status_code, 200)
+        cf_ok = self._fake_cf({self.DOM_CF: {'id': 'z1', 'name': self.DOM_CF, 'status': 'active'}})
+        ad = self._fake_adapter('Porkbun')
+        with mock.patch.object(crm, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)), \
+             mock.patch.object(bp_dns.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)), \
+             mock.patch.object(bp_reg.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)):
+            r_base = c.put(f'/api/dns/base_ns/{did_cf}', headers=hdrs(),
+                           json={'nameservers': ['curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com']})
+            self.assertEqual(r_base.status_code, 200, r_base.get_json())
+            r_set = c.put(f'/api/dns/nameservers/{did_cf}', headers=hdrs(),
+                          json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']})
+            self.assertEqual(r_set.status_code, 200, r_set.get_json())
+            conn = crm.get_db()
+            try:
+                prov = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertNotEqual((prov or '').lower(), 'cloudflare')
+                # Switch back to CF and verify restore_ns & registrar/set_nameservers also clear Cloudflare dns_provider
+                conn.execute("UPDATE domains SET dns_provider = 'Cloudflare', current_nameservers = 'a.ns.cloudflare.com,b.ns.cloudflare.com', ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            r_rest = c.post(f'/api/domains/{did_cf}/restore_ns', headers=hdrs(), json={})
+            self.assertEqual(r_rest.status_code, 200, r_rest.get_json())
+            conn = crm.get_db()
+            try:
+                prov2 = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertEqual(prov2, 'Porkbun')
+                conn.execute("UPDATE domains SET dns_provider = 'Cloudflare', current_nameservers = 'a.ns.cloudflare.com,b.ns.cloudflare.com', ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            r_reg_ns = c.post('/api/registrar/set_nameservers', headers=hdrs(),
+                              json={'domain_id': did_cf, 'nameservers': 'curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com'})
+            self.assertEqual(r_reg_ns.status_code, 200, r_reg_ns.get_json())
+            conn = crm.get_db()
+            try:
+                prov3 = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertEqual(prov3, 'Porkbun')
+            finally:
+                conn.close()
+
+    def test_unlocked_cf_keeps_dns_safe_and_ns_record_403_while_allowing_ns_takeover(self):
+        did_cf = self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=0, records_unlocked=1)
+        c = make_authed_client()
+        cf_ok = self._fake_cf({self.DOM_CF: {'id': 'z1', 'name': self.DOM_CF, 'status': 'active'}})
+        ad = self._fake_adapter('Porkbun')
+        import blueprints.domains as bp_dom
+        import blueprints.dns as bp_dns
+        import blueprints.infra as bp_inf
+        import blueprints.registrars as bp_reg
+        with mock.patch.object(crm, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_inf, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)):
+            # 1. dns_safe Sales Landers MUST stay 403 even with ns_locked=0 and records_unlocked=1
+            for lk in ('afternic', 'sovereign', 'spaceship'):
+                r1 = c.post(f'/api/domains/{self.DOM_CF}/lander', headers=hdrs(), json={'lander': lk, 'strategy': 'dns_safe'})
+                self.assertEqual(r1.status_code, 403, (lk, r1.get_json()))
+                r2 = c.post(f'/api/lander/set/{did_cf}', headers=hdrs(), json={'lander': lk, 'strategy': 'dns_safe'})
+                self.assertEqual(r2.status_code, 403, (lk, r2.get_json()))
+            cf_ok.add_record.assert_not_called()
+
+            # 2. NS DNS record writes MUST stay 403 even with ns_locked=0 and records_unlocked=1
+            self.assertEqual(c.post(f'/api/domains/{self.DOM_CF}/dns', headers=hdrs(),
+                                    json={'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/cloudflare/records/{did_cf}', headers=hdrs(),
+                                    json={'type': 'NS', 'name': '@', 'content': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/dns/records/{did_cf}', headers=hdrs(),
+                                    json={'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post('/api/registrar/add_dns_record', headers=hdrs(),
+                                    json={'domain_id': did_cf, 'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+
+            # 3. records_unlocked=0 still blocks A/CNAME/MX on CF even when ns_locked=0
+            conn = crm.get_db()
+            try:
+                conn.execute("UPDATE domains SET records_unlocked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            self.assertEqual(c.post(f'/api/domains/{self.DOM_CF}/dns', headers=hdrs(),
+                                    json={'type': 'A', 'host': '@', 'value': '1.2.3.4'}).status_code, 403)
+
+            # 4. ns_takeover + allow_ns_change=True succeeds on unlocked CF and clears Cloudflare dns_provider
+            r_tk = c.post(f'/api/domains/{self.DOM_CF}/lander', headers=hdrs(),
+                          json={'lander': 'afternic', 'strategy': 'ns_takeover', 'allow_ns_change': True})
+            self.assertEqual(r_tk.status_code, 200, r_tk.get_json())
+            j_tk = r_tk.get_json() or {}
+            self.assertEqual(j_tk.get('lander_delivery_mode'), 'ns_lander')
+            conn = crm.get_db()
+            try:
+                row = conn.execute("SELECT dns_provider, current_nameservers, sales_lander FROM domains WHERE id = ?", (did_cf,)).fetchone()
+                self.assertEqual(row['dns_provider'], 'Porkbun')
+                self.assertEqual(row['current_nameservers'], 'ns1.afternic.com,ns2.afternic.com')
+                self.assertEqual(row['sales_lander'], 'afternic')
+            finally:
+                conn.close()
+
+    def test_assistant_high_risk_and_redirect_engine_invariants(self):
+        from services import redirect_engine as re_eng
+        ast = crm.ASSISTANT
+        self.assertEqual(len(ast.HIGH_RISK_ACTIONS), 13)
+        self.assertTrue(ast._build_system_prompt().isascii())
+
+        # redirect_engine excludes CF rows even with ns_locked=0
+        self.assertTrue(re_eng._is_cloudflare_row({'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 0}))
+
+        self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
+        # Unlock via toggle_ns_lock -> HIGH_RISK
+        prop_unl = ast._propose_ns_lock({'domain': self.DOM_CF, 'ns_locked': 0}, user=self.USER)
+        aid = prop_unl.get('action_id')
+        self.assertTrue(aid, prop_unl)
+        self.assertTrue(ast._is_high_risk_action('toggle_ns_lock', {'domain': self.DOM_CF, 'ns_locked': 0}))
+        self.assertEqual(ast.tool_execute_pending_action(aid, 'approve', user=self.USER).get('status'), 'blocked_high_risk')
+        self.assertEqual(ast.confirm_action(aid, 'approve', user=self.USER).get('status'), 'done')
+
+        # Now ns_locked=0: manage_domain_nameservers & restore_base_nameservers & ns_takeover can propose
+        prop_ns = ast._propose_manage_domain_nameservers(
+            {'domain': self.DOM_CF, 'action': 'set_nameservers', 'marketplace_preset': 'afternic'}, user=self.USER)
+        aid_ns = prop_ns.get('action_id')
+        self.assertTrue(aid_ns, prop_ns)
+        prop_rest = ast._propose_restore_ns({'domain': self.DOM_CF}, user=self.USER)
+        self.assertTrue(prop_rest.get('action_id'), prop_rest)
+        prop_sw = ast._propose_switch_lander(
+            {'domain': self.DOM_CF, 'lander': 'afternic', 'strategy': 'ns_takeover', 'allow_ns_change': 1}, user=self.USER)
+        self.assertTrue(prop_sw.get('action_id'), prop_sw)
+
+        # Re-lock before execution -> _exec_manage_domain_nameservers refuses at execution time
+        conn = crm.get_db()
+        try:
+            conn.execute("UPDATE domains SET ns_locked = 1 WHERE domain_name = ?", (self.DOM_CF,))
+            conn.commit()
+            res_relock = ast._exec_manage_domain_nameservers(
+                conn, {'domain': self.DOM_CF, 'action': 'set_nameservers', 'nameservers': ['ns1.afternic.com']}, self.USER)
+            self.assertFalse(res_relock.get('success', True))
+            self.assertIn('ns_locked=1', res_relock.get('error', ''))
+        finally:
+            conn.close()
+
+        # Route count & SQL table count invariants
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tc = sqlite3.connect(os.path.join(td, 'inv_cf_unlock.db'))
+            try:
+                crm._ensure_schema(tc)
+                tbls = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                tc.close()
+
+
+    def test_wino_v21_generate_domains_auto_availability_sorted_and_zero_typesafe_default(self):
+        fake_payload = {
+            'executiveSummary': 'Availability ordering',
+            'extractedTrends': ['Cloud'],
+            'domains': [
+                {'domain': 'takenbrand.com', 'reasoning': 't', 'trendTopic': 'Cloud'},
+                {'domain': 'unknownbrand.com', 'reasoning': 'u', 'trendTopic': 'Cloud'},
+                {'domain': 'freebrand.com', 'reasoning': 'f', 'trendTopic': 'Cloud'},
+                {'domain': 'ownedbrand.com', 'reasoning': 'o', 'trendTopic': 'Cloud'},
+            ],
+        }
+        statuses = {
+            'takenbrand.com': {'domain': 'takenbrand.com', 'available': False, 'status': 'taken',
+                               'registrar': 'ExampleReg', 'details': 'Domain registered (RDAP).'},
+            'unknownbrand.com': {'domain': 'unknownbrand.com', 'available': None, 'status': 'unknown',
+                                 'details': 'Inconclusive RDAP.'},
+            'freebrand.com': {'domain': 'freebrand.com', 'available': True, 'status': 'available',
+                              'details': 'Direct registry RDAP: 404, domain not registered.'},
+            'ownedbrand.com': {'domain': 'ownedbrand.com', 'available': False, 'status': 'taken',
+                               'details': 'Active NS record detected (DoH NS-first).'},
+        }
+        calls = []
+
+        def _fake_whois(dom):
+            calls.append(dom)
+            return statuses[dom]
+
+        ts_calls = []
+
+        class _FakeTS:
+            def is_configured(self):
+                ts_calls.append('configured')
+                return True
+
+            def evaluate_acquisition(self, **kw):
+                ts_calls.append(kw.get('domain_name'))
+                raise AssertionError('TypeSafe must not run automatically')
+
+        with tempfile.TemporaryDirectory() as td:
+            db_file = os.path.join(td, 'portfolio.db')
+            conn = sqlite3.connect(db_file)
+            conn.execute('CREATE TABLE domains (id INTEGER PRIMARY KEY, domain_name TEXT)')
+            conn.execute("INSERT INTO domains (domain_name) VALUES ('ownedbrand.com')")
+            conn.commit()
+            conn.close()
+            os.environ['CRM_DATA_DIR'] = td
+            orig_ts = self.wino.TYPESAFE
+            self.wino.TYPESAFE = _FakeTS()
+            try:
+                with mock.patch.object(
+                    self.wino,
+                    'call_llm_structured_json',
+                    return_value=(fake_payload, 'openai', 'gpt-test'),
+                ), mock.patch.object(self.wino, 'wino_whois', side_effect=_fake_whois):
+                    res = self.wino.generate_domains('digest', max_words=2, tld='.com', domain_count=4)
+            finally:
+                self.wino.TYPESAFE = orig_ts
+
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(ts_calls, [])
+        self.assertFalse(res['typesafe_active'])
+        self.assertTrue(all(d['typesafe_eval'] is None for d in res['domains']))
+        names = [d['domain'] for d in res['domains']]
+        self.assertEqual(names, ['freebrand.com', 'ownedbrand.com', 'unknownbrand.com', 'takenbrand.com'])
+        by_name = {d['domain']: d for d in res['domains']}
+        for d in res['domains']:
+            w = d['whois']
+            self.assertIsInstance(w, dict)
+            for key in ('available', 'status', 'method', 'detail'):
+                self.assertIn(key, w)
+        self.assertEqual(by_name['freebrand.com']['whois']['status'], 'available')
+        self.assertEqual(by_name['freebrand.com']['whois']['method'], 'rdap')
+        self.assertEqual(by_name['takenbrand.com']['whois']['status'], 'taken')
+        self.assertEqual(by_name['takenbrand.com']['whois']['registrar'], 'ExampleReg')
+        self.assertEqual(by_name['ownedbrand.com']['whois']['method'], 'doh')
+        self.assertTrue(by_name['ownedbrand.com']['in_portfolio'])
+
+        # Explicit opt-out still disables the availability pool.
+        calls.clear()
+        with tempfile.TemporaryDirectory() as td:
+            os.environ['CRM_DATA_DIR'] = td
+            with mock.patch.object(
+                self.wino,
+                'call_llm_structured_json',
+                return_value=({'executiveSummary': 'x', 'extractedTrends': [],
+                               'domains': [{'domain': 'optout.com', 'reasoning': 'r'}]}, 'openai', 'gpt-test'),
+            ), mock.patch.object(self.wino, 'wino_whois', side_effect=_fake_whois):
+                out = self.wino.generate_domains(
+                    'digest', max_words=2, tld='.com', domain_count=1,
+                    auto_check_availability=False)
+        self.assertEqual(calls, [])
+        self.assertIsNone(out['domains'][0]['whois'])
+
+    def test_wino_v21_test_mode_skips_auto_network_when_whois_unpatched(self):
+        fake_payload = {
+            'executiveSummary': 'No network in test mode',
+            'extractedTrends': [],
+            'domains': [{'domain': 'quietbrand.com', 'reasoning': 'q', 'trendTopic': 'Cloud'}],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            os.environ['CRM_DATA_DIR'] = td
+            with mock.patch.dict(os.environ, {'CRM_TEST_MODE': '1'}), \
+                 mock.patch.object(self.wino, 'call_llm_structured_json',
+                                   return_value=(fake_payload, 'openai', 'gpt-test')), \
+                 mock.patch.object(self.wino, '_doh_lookup',
+                                   side_effect=AssertionError('no DoH in test mode')), \
+                 mock.patch.object(self.wino, '_direct_rdap_lookup',
+                                   side_effect=AssertionError('no RDAP in test mode')):
+                res = self.wino.generate_domains('digest', max_words=2, tld='.com', domain_count=1)
+        self.assertEqual([d['domain'] for d in res['domains']], ['quietbrand.com'])
+        self.assertIsNone(res['domains'][0]['whois'])
+
+    def test_wino_v21_routes_default_off_typesafe_and_combiner_local_only(self):
+        import blueprints.ai as bp_ai
+        c = make_authed_client()
+
+        # POST /api/wino/generate defaults to no TypeSafe evaluation (opt-in kept).
+        gen_calls = []
+
+        def _fake_gen(**kw):
+            gen_calls.append(kw)
+            return {'success': True, 'data': {'domains': [], 'typesafe_active': False}}
+
+        with mock.patch.object(bp_ai, 'wino_generate', side_effect=_fake_gen):
+            r = c.post('/api/wino/generate', headers=hdrs(), json={'tld': '.com'})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(gen_calls[0].get('evaluate_typesafe'))
+        gen_calls.clear()
+        with mock.patch.object(bp_ai, 'wino_generate', side_effect=_fake_gen):
+            c.post('/api/wino/generate', headers=hdrs(),
+                   json={'tld': '.com', 'evaluate_typesafe': True})
+        self.assertTrue(gen_calls[0].get('evaluate_typesafe'))
+
+        # POST /api/wino/combine-check defaults to use_typesafe=False.
+        comb_calls = []
+
+        def _fake_combine(left, right, **kw):
+            comb_calls.append(kw)
+            return {'success': True, 'results': [], 'total_checked': 0,
+                    'available_count': 0, 'taken_count': 0, 'unknown_count': 0,
+                    'in_portfolio_count': 0, 'duration_ms': 1}
+
+        with mock.patch.object(bp_ai, 'wino_combine_and_check', side_effect=_fake_combine):
+            r2 = c.post('/api/wino/combine-check', headers=hdrs(),
+                        json={'left_words': ['alpha'], 'right_words': ['beta'], 'tld': '.com'})
+        self.assertEqual(r2.status_code, 200)
+        self.assertFalse(comb_calls[0].get('use_typesafe'))
+
+        # Direct function call: local heuristic only, zero TypeSafe calls.
+        ts_calls = []
+
+        class _FakeTS:
+            def is_configured(self):
+                ts_calls.append('configured')
+                return True
+
+            def evaluate_acquisition(self, **kw):
+                ts_calls.append(kw.get('domain_name'))
+                return {'success': True, 'recommendation': 'BUY_NOW'}
+
+        orig_ts = self.wino.TYPESAFE
+        self.wino.TYPESAFE = _FakeTS()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                os.environ['CRM_DATA_DIR'] = td
+                with mock.patch.object(self.wino, 'wino_whois', side_effect=lambda d: {
+                        'domain': d, 'available': True, 'status': 'available',
+                        'details': 'Direct registry RDAP: 404'}):
+                    res = self.wino.wino_combine_and_check(['alpha'], ['beta'], tld='.com')
+        finally:
+            self.wino.TYPESAFE = orig_ts
+        self.assertTrue(res['success'])
+        self.assertEqual(ts_calls, [])
+        self.assertEqual(res['available_count'], 1)
+        ev = res['results'][0]['typesafe_eval']
+        self.assertTrue(ev.get('is_heuristic'))
+        self.assertEqual(ev.get('provider'), 'local-heuristic')
+
+        # Legacy evaluate_typesafe=True keyword stays backward compatible.
+        with tempfile.TemporaryDirectory() as td:
+            os.environ['CRM_DATA_DIR'] = td
+            with mock.patch.object(self.wino, 'wino_whois', side_effect=lambda d: {
+                    'domain': d, 'available': True, 'status': 'available', 'details': 'RDAP 404'}):
+                res_legacy = self.wino.wino_combine_and_check(
+                    ['alpha'], ['beta'], tld='.com', evaluate_typesafe=True)
+        self.assertTrue(res_legacy['success'])
+        self.assertEqual(res_legacy['available_count'], 1)
+
+    def test_wino_v21_template_click_only_jev_and_availability_hydration(self):
+        with open(os.path.join(ROOT, 'templates', 'partials', '_tab_wino.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        expected_tokens = (
+            'Click Eval Jev',
+            'data-wino-jev-idx',
+            'fetch("/api/typesafe/evaluate"',
+            'evaluate_typesafe: false',
+            'use_typesafe: false',
+            'item.whois',
+            'window.WINO_WHOIS_CACHE[dom] = {',
+            'it.availStatus === "not_checked" || it.availStatus === "unknown"',
+            'winoDnraterEstimate',
+            'data-wino-dnr-idx',
+            'Est. BIN',
+        )
+        for tok in expected_tokens:
+            self.assertIn(tok, tpl, f'missing WINO-V2.1 UI token: {tok}')
+        self.assertNotIn('evaluate_typesafe: true', tpl)
+        self.assertNotIn('id="comb-eval-typesafe"', tpl)
+        self.assertNotIn('Not evaluated', tpl)
+
+        # Eval Jev at click still posts to /api/typesafe/evaluate (route present).
+        rules = {str(r.rule) for r in crm.app.url_map.iter_rules()}
+        self.assertIn('/api/typesafe/evaluate', rules)
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+
+
+class TestWhiteLabelSocialLinksAndLanderHeader(unittest.TestCase):
+    """White-label X/LinkedIn profile links, lander header/logo revamp, no All domains."""
+
+    def setUp(self):
+        conn = crm.get_db()
+        try:
+            keys = [db_key for _, db_key, _ in crm.WHITE_LABEL_SETTINGS]
+            rows = conn.execute(
+                "SELECT key, value FROM app_settings WHERE key IN (%s)" % ','.join('?' * len(keys)),
+                keys,
+            ).fetchall()
+            self._orig_wl = {r['key']: r['value'] for r in rows}
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        conn = crm.get_db()
+        try:
+            keys = [db_key for _, db_key, _ in crm.WHITE_LABEL_SETTINGS]
+            for k in keys:
+                if k in self._orig_wl:
+                    conn.execute(
+                        "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (k, self._orig_wl[k]),
+                    )
+                else:
+                    conn.execute("DELETE FROM app_settings WHERE key = ?", (k,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_white_label_routes_validate_and_expose_x_and_linkedin_urls(self):
+        self.assertIn(('x_url', 'white_label_x_url', 300), crm.WHITE_LABEL_SETTINGS)
+        self.assertIn(('linkedin_url', 'white_label_linkedin_url', 300), crm.WHITE_LABEL_SETTINGS)
+
+        c = make_authed_client()
+        bad_values = (
+            ('x_url', 'javascript:alert(1)'),
+            ('linkedin_url', 'data:text/html,<script>alert(1)</script>'),
+            ('x_url', 'ftp://x.com/handle'),
+            ('linkedin_url', 'https://www.linkedin.com/in/a b'),
+            ('x_url', 'https://x.com/' + ('a' * 300)),
+        )
+        for field_name, bad in bad_values:
+            r = c.post('/api/white_label', headers=hdrs(), json={field_name: bad})
+            self.assertEqual(r.status_code, 400, (field_name, bad, r.get_json()))
+            j = r.get_json() or {}
+            self.assertFalse(j.get('success'), (field_name, j))
+            self.assertTrue(j.get('error'), (field_name, j))
+
+        x_url = 'https://x.com/assetcurators'
+        li_url = 'https://www.linkedin.com/in/assetcurators/'
+        r_ok = c.post('/api/white_label', headers=hdrs(), json={
+            'x_url': '  ' + x_url + '  ',
+            'linkedin_url': li_url,
+        })
+        self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
+        j_ok = r_ok.get_json() or {}
+        self.assertTrue(j_ok.get('success'))
+        self.assertEqual(j_ok['settings']['x_url'], x_url)
+        self.assertEqual(j_ok['settings']['linkedin_url'], li_url)
+
+        r_get = c.get('/api/white_label')
+        self.assertEqual(r_get.status_code, 200)
+        s_get = (r_get.get_json() or {}).get('settings') or {}
+        self.assertEqual(s_get.get('x_url'), x_url)
+        self.assertEqual(s_get.get('linkedin_url'), li_url)
+
+        engine_branding = crm._branding_for_engine()
+        self.assertEqual(engine_branding.get('white_label_x_url'), x_url)
+        self.assertEqual(engine_branding.get('white_label_linkedin_url'), li_url)
+
+        r_clr = c.post('/api/white_label', headers=hdrs(), json={'x_url': '', 'linkedin_url': ''})
+        self.assertEqual(r_clr.status_code, 200, r_clr.get_json())
+        j_clr = r_clr.get_json() or {}
+        self.assertEqual(j_clr['settings']['x_url'], '')
+        self.assertEqual(j_clr['settings']['linkedin_url'], '')
+
+    def test_lander_and_storefront_social_pills_footer_and_css(self):
+        from services import redirect_engine as re_mod
+
+        self.assertIn(('white_label_x_url', ''), re_mod.WHITE_LABEL_KEYS)
+        self.assertIn(('white_label_linkedin_url', ''), re_mod.WHITE_LABEL_KEYS)
+
+        x_url = 'https://x.com/assetcurators'
+        li_url = 'https://www.linkedin.com/in/assetcurators/'
+        branding = {
+            'white_label_brand_name': 'Asset Curators',
+            'white_label_tagline': 'Direct domain acquisition.',
+            'white_label_accent_color': '#10b981',
+            'white_label_storefront_domain': 'domains.assetcurators.com',
+            'white_label_footer': 'Asset Curators LLC',
+            'white_label_logo_url': 'https://cdn.example.com/logo.png',
+            'white_label_x_url': x_url,
+            'white_label_linkedin_url': li_url,
+        }
+        lander = re_mod.build_lander_html('pimcenter.com', 2400, branding, show_price=True)
+        self.assertTrue(lander.isascii())
+        self.assertNotIn('All domains', lander)
+        self.assertNotIn('header-store-link', lander)
+        self.assertNotIn('href="https://domains.assetcurators.com/"', lander)
+
+        # Header pills on the right of /lander/<domain> with secure rel/target.
+        for expected in (
+            'class="social-pill" href="' + x_url + '" target="_blank" rel="noopener noreferrer" aria-label="Follow us on X (Twitter)"',
+            'class="social-pill" href="' + li_url + '" target="_blank" rel="noopener noreferrer" aria-label="Connect on LinkedIn"',
+            '<span class="brand-wrap"><img class="logo" src="https://cdn.example.com/logo.png" alt="Asset Curators">',
+            'class="footer-social" aria-label="Social profiles"',
+            'class="footer-social-link" href="' + x_url + '" target="_blank" rel="noopener noreferrer"',
+            'class="footer-social-link" href="' + li_url + '" target="_blank" rel="noopener noreferrer"',
+        ):
+            self.assertIn(expected, lander, 'Missing social/header token: ' + expected)
+        self.assertEqual(lander.count('href="' + x_url + '"'), 2)
+        self.assertEqual(lander.count('href="' + li_url + '"'), 2)
+        self.assertNotIn(
+            '<img class="logo" src="https://cdn.example.com/logo.png" alt="Asset Curators" width=',
+            lander,
+        )
+
+        # Enlarged header logo + tight .brand-wrap + mobile sizing in CSS.
+        for css_token in (
+            '.brand-wrap{display:inline-flex;align-items:center;gap:12px',
+            'header img.logo{display:block;height:44px;width:auto;max-width:180px;object-fit:contain;border-radius:8px;flex-shrink:0}',
+            'header img.logo{height:36px;max-width:140px}',
+            '.social-pill{display:inline-flex;align-items:center;',
+            '.footer-social{display:inline-flex;',
+            '.header-inner{max-width:1120px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}',
+        ):
+            self.assertIn(css_token, lander, 'Missing header CSS token: ' + css_token)
+        # WCAG AA contrast for header pill text on blended glass background and footer links.
+        self.assertGreaterEqual(re_mod._contrast_ratio((248, 250, 252), (43, 50, 87)), 4.5)
+        self.assertGreaterEqual(re_mod._contrast_ratio((15, 23, 42), (238, 242, 247)), 4.5)
+
+        # Storefront header now renders the same X/LinkedIn pills (no
+        # "Domain Portfolio" header meta) and keeps social links in the footer.
+        inventory = [{'domain_name': 'alpha.com', 'display_name': 'Alpha.com', 'price': 1500}]
+        sf = re_mod.build_storefront_html(inventory, branding, show_price=True)
+        self.assertTrue(sf.isascii())
+        self.assertNotIn('<span class="header-meta">Domain Portfolio</span>', sf)
+        self.assertIn(
+            'class="social-pill" href="' + x_url + '" target="_blank" rel="noopener noreferrer" '
+            'aria-label="Follow us on X (Twitter)"',
+            sf,
+        )
+        self.assertIn(
+            'class="social-pill" href="' + li_url + '" target="_blank" rel="noopener noreferrer" '
+            'aria-label="Connect on LinkedIn"',
+            sf,
+        )
+        self.assertIn('class="footer-social" aria-label="Social profiles"', sf)
+        self.assertIn(
+            'class="footer-social-link" href="' + x_url + '" target="_blank" rel="noopener noreferrer"',
+            sf,
+        )
+        self.assertEqual(sf.count('href="' + x_url + '"'), 2)
+        self.assertEqual(sf.count('href="' + li_url + '"'), 2)
+
+        # Unconfigured/invalid URLs are hidden (anti-XSS) and lander header falls back.
+        empty_branding = dict(branding)
+        empty_branding['white_label_x_url'] = ''
+        empty_branding['white_label_linkedin_url'] = ''
+        lander_empty = re_mod.build_lander_html('pimcenter.com', 2400, empty_branding, show_price=True)
+        self.assertNotIn('class="social-pill"', lander_empty)
+        self.assertNotIn('class="footer-social"', lander_empty)
+        self.assertNotIn('class="footer-social-link"', lander_empty)
+        self.assertNotIn('href="https://x.com/', lander_empty)
+        self.assertIn('<span class="header-meta">Direct acquisition</span>', lander_empty)
+        self.assertNotIn('All domains', lander_empty)
+
+        evil_branding = dict(branding)
+        evil_branding['white_label_x_url'] = 'javascript:alert(1)'
+        evil_branding['white_label_linkedin_url'] = 'data:text/html,<script>alert(1)</script>'
+        lander_evil = re_mod.build_lander_html('pimcenter.com', 2400, evil_branding, show_price=True)
+        self.assertNotIn('class="social-pill"', lander_evil)
+        self.assertNotIn('class="footer-social"', lander_evil)
+        self.assertNotIn('class="footer-social-link"', lander_evil)
+        self.assertNotIn('javascript:alert(1)', lander_evil)
+        self.assertNotIn('data:text/html', lander_evil)
+
+    def test_settings_ui_fields_and_global_invariants(self):
+        with open(os.path.join(ROOT, 'templates', 'partials', '_tab_settings.html'), encoding='utf-8') as f:
+            tpl = f.read()
+        for tok in (
+            '<label for="wl-x-url"',
+            'X (Twitter) Profile URL',
+            'id="wl-x-url"',
+            'maxlength="300"',
+            'placeholder="https://x.com/yourhandle"',
+            '<label for="wl-linkedin-url"',
+            'LinkedIn Profile URL',
+            'id="wl-linkedin-url"',
+            'placeholder="https://www.linkedin.com/in/yourhandle/"',
+        ):
+            self.assertIn(tok, tpl, 'Missing settings UI token: ' + tok)
+
+        with open(os.path.join(ROOT, 'static', 'js', 'domainhub-settings.js'), encoding='utf-8') as f:
+            js = f.read()
+        for tok in (
+            'setVal("wl-x-url", s.x_url)',
+            'setVal("wl-linkedin-url", s.linkedin_url)',
+            'x_url:',
+            'linkedin_url:',
+        ):
+            self.assertIn(tok, js, 'Missing settings JS token: ' + tok)
+
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tdb = os.path.join(td, 'inv_wl.db')
+            tc = sqlite3.connect(tdb)
+            try:
+                crm._ensure_schema(tc)
+                tbls = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                tc.close()
+
+        TestRemediationR4ApiTestsAndA11y(
+            'test_dashboard_templates_zero_unassociated_labels_and_password_in_form'
+        ).test_dashboard_templates_zero_unassociated_labels_and_password_in_form()
+
+
+class TestCloudflareNsUnlockablePolicy(unittest.TestCase):
+    """TDD suite for operator-controlled Cloudflare NS lock (ns_locked=0/1)."""
+
+    USER = 'cf-unlock-tester'
+    DOM_CF = 'cf-unlock-policy.example'
+    DOM_CF_NEW = 'cf-unlock-new.example'
+    DOM_OUTAGE = 'cf-outage-noncf.example'
+
+    def setUp(self):
+        self._cleanup()
+
+    def tearDown(self):
+        self._cleanup()
+
+    def _cleanup(self):
+        conn = crm.get_db()
+        try:
+            for d in (self.DOM_CF, self.DOM_CF_NEW, self.DOM_OUTAGE):
+                conn.execute("DELETE FROM domains WHERE domain_name = ?", (d,))
+                conn.execute("DELETE FROM assistant_actions WHERE domain = ?", (d,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _insert(self, name, registrar='Porkbun', dns_provider='Cloudflare',
+                ns='a.ns.cloudflare.com,b.ns.cloudflare.com', base_ns='curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com',
+                ns_locked=1, records_unlocked=0):
+        conn = crm.get_db()
+        try:
+            cur = conn.execute(
+                "INSERT INTO domains (domain_name, tld, status, registrar, dns_provider, "
+                "current_nameservers, base_nameservers, ns_locked, records_unlocked, "
+                "buy_now_price, target_price, floor_price, min_offer) "
+                "VALUES (?, '.example', 'Actif', ?, ?, ?, ?, ?, ?, 1500.0, 1200.0, 800.0, 400.0)",
+                (name, registrar, dns_provider, ns, base_ns, ns_locked, records_unlocked),
+            )
+            conn.commit()
+            return cur.lastrowid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _fake_cf(zones_by_name=None, raises=False):
+        zones = zones_by_name or {}
+        cf = mock.MagicMock()
+        cf.is_configured.return_value = True
+        if raises:
+            cf.find_zone.side_effect = RuntimeError('cf timeout')
+            cf.list_zones.side_effect = RuntimeError('cf timeout')
+        else:
+            cf.find_zone.side_effect = lambda d: zones.get(str(d).lower())
+            cf.list_zones.return_value = list(zones.values())
+        cf.add_record.return_value = {'id': 'rec-1', 'type': 'A', 'content': '1.2.3.4'}
+        cf.ensure_txt_record.return_value = {'id': 'txt-1'}
+        cf._qualify_record_name.side_effect = lambda d, h: d if h in ('', '@') else f'{h}.{d}'
+        return cf
+
+    @staticmethod
+    def _fake_adapter(reg_name='Porkbun'):
+        ad = mock.MagicMock()
+        ad.name = reg_name
+        ad.is_configured.return_value = True
+        ad.check_api_status.return_value = {'status': 'ok'}
+        ad.get_domain_info.return_value = {'success': True, 'nameservers': ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']}
+        ad.list_nameservers.return_value = {'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}
+        ad.set_nameservers.return_value = {'success': True}
+        ad.list_dns_records.return_value = {'records': []}
+        return ad
+
+    def test_first_discovery_defaults_locked_and_autoheal_never_relocks(self):
+        did = self._insert(self.DOM_CF_NEW, dns_provider=None, ns='', ns_locked=0)
+        zone = {'id': 'z-new', 'name': self.DOM_CF_NEW, 'status': 'active',
+                'name_servers': ['collins.ns.cloudflare.com', 'peyton.ns.cloudflare.com']}
+        cf = self._fake_cf({self.DOM_CF_NEW: zone})
+        with mock.patch.object(crm, 'CLOUDFLARE', cf):
+            crm._cf_persist_autoheal(did, 'collins.ns.cloudflare.com, peyton.ns.cloudflare.com')
+        conn = crm.get_db()
+        try:
+            r1 = conn.execute("SELECT dns_provider, ns_locked FROM domains WHERE id = ?", (did,)).fetchone()
+            self.assertEqual(r1['dns_provider'], 'Cloudflare')
+            self.assertEqual(r1['ns_locked'], 1)
+            conn.execute("UPDATE domains SET ns_locked = 0 WHERE id = ?", (did,))
+            conn.commit()
+        finally:
+            conn.close()
+        with mock.patch.object(crm, 'CLOUDFLARE', cf):
+            crm._cf_persist_autoheal(did, 'collins.ns.cloudflare.com, peyton.ns.cloudflare.com')
+        conn = crm.get_db()
+        try:
+            r2 = conn.execute("SELECT ns_locked FROM domains WHERE id = ?", (did,)).fetchone()
+            self.assertEqual(r2['ns_locked'], 0, 'autoheal must never overwrite explicit ns_locked=0 -> 1')
+        finally:
+            conn.close()
+
+    def test_policy_and_display_labels_reflect_unlocked_cf(self):
+        pol_locked = crm._resolve_domain_dns_policy({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com',
+            'ns_locked': 1, 'records_unlocked': 0,
+        })
+        self.assertIs(pol_locked['is_cloudflare'], True)
+        self.assertIs(pol_locked['effective_ns_locked'], True)
+        pol_unlocked = crm._resolve_domain_dns_policy({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com',
+            'ns_locked': 0, 'records_unlocked': 1,
+        })
+        self.assertIs(pol_unlocked['is_cloudflare'], True)
+        self.assertIs(pol_unlocked['effective_ns_locked'], False)
+        self.assertIs(pol_unlocked['effective_records_unlocked'], True)
+        self.assertEqual(pol_unlocked['effective_dns_route'], 'Cloudflare API')
+
+        disp_lk = crm._resolve_sales_lander_display({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 1,
+        })
+        disp_un = crm._resolve_sales_lander_display({
+            'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 0,
+        })
+        self.assertEqual(disp_lk['lander_active_label'], 'Active Website (Cloudflare - NS Locked)')
+        self.assertEqual(disp_un['lander_active_label'], 'Active Website (Cloudflare - NS Unlocked)')
+
+    def test_ns_mutations_and_fail_closed_outage_contract(self):
+        did_cf = self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
+        did_out = self._insert(self.DOM_OUTAGE, dns_provider=None, ns='curitiba.ns.porkbun.com', ns_locked=0)
+        c = make_authed_client()
+        boom_cf = self._fake_cf(raises=True)
+        import blueprints.dns as bp_dns
+        import blueprints.registrars as bp_reg
+        import blueprints.domains as bp_dom
+        with mock.patch.object(crm, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', boom_cf), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', boom_cf):
+            # Fail-closed when CF API raises on non-CF DB row
+            self.assertEqual(c.put(f'/api/dns/nameservers/{did_out}', headers=hdrs(),
+                                   json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}).status_code, 403)
+            # Locked CF domain returns 403 on all NS mutation endpoints
+            self.assertEqual(c.put(f'/api/dns/nameservers/{did_cf}', headers=hdrs(),
+                                   json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']}).status_code, 403)
+            self.assertEqual(c.put(f'/api/dns/base_ns/{did_cf}', headers=hdrs(),
+                                   json={'nameservers': ['curitiba.ns.porkbun.com']}).status_code, 403)
+            self.assertEqual(c.post(f'/api/dns/restore_base/{did_cf}', headers=hdrs(), json={}).status_code, 403)
+            self.assertEqual(c.post('/api/registrar/set_nameservers', headers=hdrs(),
+                                    json={'domain_id': did_cf, 'nameservers': 'ns1.afternic.com,ns2.afternic.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/domains/{did_cf}/restore_ns', headers=hdrs(), json={}).status_code, 403)
+
+        # Unlock CF NS -> NS mutations succeed and update dns_provider away from Cloudflare
+        r_unl = c.post(f'/api/domains/{self.DOM_CF}/ns-lock', headers=hdrs(), json={'ns_locked': 0, 'records_unlocked': 0})
+        self.assertEqual(r_unl.status_code, 200)
+        cf_ok = self._fake_cf({self.DOM_CF: {'id': 'z1', 'name': self.DOM_CF, 'status': 'active'}})
+        ad = self._fake_adapter('Porkbun')
+        with mock.patch.object(crm, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)), \
+             mock.patch.object(bp_dns.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)), \
+             mock.patch.object(bp_reg.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)):
+            r_base = c.put(f'/api/dns/base_ns/{did_cf}', headers=hdrs(),
+                           json={'nameservers': ['curitiba.ns.porkbun.com', 'fortaleza.ns.porkbun.com']})
+            self.assertEqual(r_base.status_code, 200, r_base.get_json())
+            r_set = c.put(f'/api/dns/nameservers/{did_cf}', headers=hdrs(),
+                          json={'nameservers': ['ns1.afternic.com', 'ns2.afternic.com']})
+            self.assertEqual(r_set.status_code, 200, r_set.get_json())
+            conn = crm.get_db()
+            try:
+                prov = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertNotEqual((prov or '').lower(), 'cloudflare')
+                # Switch back to CF and verify restore_ns & registrar/set_nameservers also clear Cloudflare dns_provider
+                conn.execute("UPDATE domains SET dns_provider = 'Cloudflare', current_nameservers = 'a.ns.cloudflare.com,b.ns.cloudflare.com', ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            r_rest = c.post(f'/api/domains/{did_cf}/restore_ns', headers=hdrs(), json={})
+            self.assertEqual(r_rest.status_code, 200, r_rest.get_json())
+            conn = crm.get_db()
+            try:
+                prov2 = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertEqual(prov2, 'Porkbun')
+                conn.execute("UPDATE domains SET dns_provider = 'Cloudflare', current_nameservers = 'a.ns.cloudflare.com,b.ns.cloudflare.com', ns_locked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            r_reg_ns = c.post('/api/registrar/set_nameservers', headers=hdrs(),
+                              json={'domain_id': did_cf, 'nameservers': 'curitiba.ns.porkbun.com,fortaleza.ns.porkbun.com'})
+            self.assertEqual(r_reg_ns.status_code, 200, r_reg_ns.get_json())
+            conn = crm.get_db()
+            try:
+                prov3 = conn.execute("SELECT dns_provider FROM domains WHERE id = ?", (did_cf,)).fetchone()[0]
+                self.assertEqual(prov3, 'Porkbun')
+            finally:
+                conn.close()
+
+    def test_unlocked_cf_keeps_dns_safe_and_ns_record_403_while_allowing_ns_takeover(self):
+        did_cf = self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=0, records_unlocked=1)
+        c = make_authed_client()
+        cf_ok = self._fake_cf({self.DOM_CF: {'id': 'z1', 'name': self.DOM_CF, 'status': 'active'}})
+        ad = self._fake_adapter('Porkbun')
+        import blueprints.domains as bp_dom
+        import blueprints.dns as bp_dns
+        import blueprints.infra as bp_inf
+        import blueprints.registrars as bp_reg
+        with mock.patch.object(crm, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dom, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_dns, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_inf, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(bp_reg, 'CLOUDFLARE', cf_ok), \
+             mock.patch.object(crm.RegistrarManager, 'get_adapter', staticmethod(lambda _r: ad)):
+            # 1. dns_safe Sales Landers MUST stay 403 even with ns_locked=0 and records_unlocked=1
+            for lk in ('afternic', 'sovereign', 'spaceship'):
+                r1 = c.post(f'/api/domains/{self.DOM_CF}/lander', headers=hdrs(), json={'lander': lk, 'strategy': 'dns_safe'})
+                self.assertEqual(r1.status_code, 403, (lk, r1.get_json()))
+                r2 = c.post(f'/api/lander/set/{did_cf}', headers=hdrs(), json={'lander': lk, 'strategy': 'dns_safe'})
+                self.assertEqual(r2.status_code, 403, (lk, r2.get_json()))
+            cf_ok.add_record.assert_not_called()
+
+            # 2. NS DNS record writes MUST stay 403 even with ns_locked=0 and records_unlocked=1
+            self.assertEqual(c.post(f'/api/domains/{self.DOM_CF}/dns', headers=hdrs(),
+                                    json={'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/cloudflare/records/{did_cf}', headers=hdrs(),
+                                    json={'type': 'NS', 'name': '@', 'content': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post(f'/api/dns/records/{did_cf}', headers=hdrs(),
+                                    json={'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+            self.assertEqual(c.post('/api/registrar/add_dns_record', headers=hdrs(),
+                                    json={'domain_id': did_cf, 'type': 'NS', 'host': '@', 'value': 'ns1.evil.com'}).status_code, 403)
+
+            # 3. records_unlocked=0 still blocks A/CNAME/MX on CF even when ns_locked=0
+            conn = crm.get_db()
+            try:
+                conn.execute("UPDATE domains SET records_unlocked = 0 WHERE id = ?", (did_cf,))
+                conn.commit()
+            finally:
+                conn.close()
+            self.assertEqual(c.post(f'/api/domains/{self.DOM_CF}/dns', headers=hdrs(),
+                                    json={'type': 'A', 'host': '@', 'value': '1.2.3.4'}).status_code, 403)
+
+            # 4. ns_takeover + allow_ns_change=True succeeds on unlocked CF and clears Cloudflare dns_provider
+            r_tk = c.post(f'/api/domains/{self.DOM_CF}/lander', headers=hdrs(),
+                          json={'lander': 'afternic', 'strategy': 'ns_takeover', 'allow_ns_change': True})
+            self.assertEqual(r_tk.status_code, 200, r_tk.get_json())
+            j_tk = r_tk.get_json() or {}
+            self.assertEqual(j_tk.get('lander_delivery_mode'), 'ns_lander')
+            conn = crm.get_db()
+            try:
+                row = conn.execute("SELECT dns_provider, current_nameservers, sales_lander FROM domains WHERE id = ?", (did_cf,)).fetchone()
+                self.assertEqual(row['dns_provider'], 'Porkbun')
+                self.assertEqual(row['current_nameservers'], 'ns1.afternic.com,ns2.afternic.com')
+                self.assertEqual(row['sales_lander'], 'afternic')
+            finally:
+                conn.close()
+
+    def test_assistant_high_risk_and_redirect_engine_invariants(self):
+        from services import redirect_engine as re_eng
+        ast = crm.ASSISTANT
+        self.assertEqual(len(ast.HIGH_RISK_ACTIONS), 13)
+        self.assertTrue(ast._build_system_prompt().isascii())
+
+        # redirect_engine excludes CF rows even with ns_locked=0
+        self.assertTrue(re_eng._is_cloudflare_row({'dns_provider': 'Cloudflare', 'current_nameservers': 'a.ns.cloudflare.com', 'ns_locked': 0}))
+
+        self._insert(self.DOM_CF, dns_provider='Cloudflare', ns_locked=1)
+        # Unlock via toggle_ns_lock -> HIGH_RISK
+        prop_unl = ast._propose_ns_lock({'domain': self.DOM_CF, 'ns_locked': 0}, user=self.USER)
+        aid = prop_unl.get('action_id')
+        self.assertTrue(aid, prop_unl)
+        self.assertTrue(ast._is_high_risk_action('toggle_ns_lock', {'domain': self.DOM_CF, 'ns_locked': 0}))
+        self.assertEqual(ast.tool_execute_pending_action(aid, 'approve', user=self.USER).get('status'), 'blocked_high_risk')
+        self.assertEqual(ast.confirm_action(aid, 'approve', user=self.USER).get('status'), 'done')
+
+        # Now ns_locked=0: manage_domain_nameservers & restore_base_nameservers & ns_takeover can propose
+        prop_ns = ast._propose_manage_domain_nameservers(
+            {'domain': self.DOM_CF, 'action': 'set_nameservers', 'marketplace_preset': 'afternic'}, user=self.USER)
+        aid_ns = prop_ns.get('action_id')
+        self.assertTrue(aid_ns, prop_ns)
+        prop_rest = ast._propose_restore_ns({'domain': self.DOM_CF}, user=self.USER)
+        self.assertTrue(prop_rest.get('action_id'), prop_rest)
+        prop_sw = ast._propose_switch_lander(
+            {'domain': self.DOM_CF, 'lander': 'afternic', 'strategy': 'ns_takeover', 'allow_ns_change': 1}, user=self.USER)
+        self.assertTrue(prop_sw.get('action_id'), prop_sw)
+
+        # Re-lock before execution -> _exec_manage_domain_nameservers refuses at execution time
+        conn = crm.get_db()
+        try:
+            conn.execute("UPDATE domains SET ns_locked = 1 WHERE domain_name = ?", (self.DOM_CF,))
+            conn.commit()
+            res_relock = ast._exec_manage_domain_nameservers(
+                conn, {'domain': self.DOM_CF, 'action': 'set_nameservers', 'nameservers': ['ns1.afternic.com']}, self.USER)
+            self.assertFalse(res_relock.get('success', True))
+            self.assertIn('ns_locked=1', res_relock.get('error', ''))
+        finally:
+            conn.close()
+
+        # Route count & SQL table count invariants
+        self.assertEqual(len(list(crm.app.url_map.iter_rules())), 245)
+        with tempfile.TemporaryDirectory() as td:
+            tc = sqlite3.connect(os.path.join(td, 'inv_cf_unlock.db'))
+            try:
+                crm._ensure_schema(tc)
+                tbls = tc.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                self.assertEqual(tbls, 37)
+            finally:
+                tc.close()
+
+
+
+
+
+
+
 

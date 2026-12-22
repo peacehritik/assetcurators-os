@@ -275,11 +275,13 @@ def api_afternic_update():
 
 @bp.route('/api/afternic/unlist', methods=['POST'])
 def api_afternic_unlist():
-    """Deletes the real Afternic listing. Optional: un-parking (TXT removal + base NS)."""
+    """Deletes the real Afternic listing (Lander-First / Delete-Second when on Afternic NS/lander)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     if not domain_id:
         return jsonify({'success': False, 'error': 'domain_id required'}), 400
+    force = data.get('force') in (True, 1, '1', 'true')
+    with_unparking = bool(data.get('with_unparking'))
     conn = get_db()
     try:
         cursor = conn.cursor()
@@ -290,6 +292,64 @@ def api_afternic_unlist():
         domain = row_to_dict(d)
         name = domain['domain_name'].lower()
         steps = []
+        cur_ns = [n.strip().lower().rstrip('.') for n in (domain.get('current_nameservers') or '').split(',') if n.strip()]
+        on_afternic_ns = any(
+            h == 'afternic.com' or h.endswith('.afternic.com') or h == 'dan.com' or h.endswith('.dan.com')
+            for h in cur_ns
+        )
+        is_afternic_lander = str(domain.get('sales_lander') or '').strip().lower() == 'afternic'
+        needs_lander_first = on_afternic_ns or is_afternic_lander
+
+        # Lander-First: unpark/restore NS before deleting the Afternic listing
+        if needs_lander_first or with_unparking:
+            unpark_exc = False
+            try:
+                _afternic_unpark_dns(conn, domain, steps)
+            except Exception as ue:
+                unpark_exc = True
+                steps.append({
+                    'step': 'restore_base_ns',
+                    'status': 'failed',
+                    'detail': _mask_log_secrets(str(ue))[:200],
+                })
+            unpark_failed = unpark_exc or any(
+                s.get('step') != 'txt_removed' and s.get('status') in ('failed', 'error', 'manual')
+                for s in steps
+            )
+            if on_afternic_ns and not unpark_failed:
+                ns_ok = any(
+                    ('ns' in str(s.get('step') or '') or 'restore' in str(s.get('step') or ''))
+                    and s.get('status') == 'ok'
+                    for s in steps
+                )
+                if not ns_ok:
+                    fresh = cursor.execute(
+                        "SELECT current_nameservers FROM domains WHERE id = ?", (domain_id,)
+                    ).fetchone()
+                    fresh_ns = [
+                        n.strip().lower().rstrip('.')
+                        for n in ((fresh['current_nameservers'] if fresh else '') or '').split(',')
+                        if n.strip()
+                    ]
+                    if any(
+                        h == 'afternic.com' or h.endswith('.afternic.com') or h == 'dan.com' or h.endswith('.dan.com')
+                        for h in fresh_ns
+                    ):
+                        unpark_failed = True
+            if needs_lander_first and unpark_failed and not force:
+                return jsonify({
+                    'success': False,
+                    'status': 409,
+                    'code': 'lander_first_unpark_failed',
+                    'error': (
+                        f'Conflict (Lander-First): {name} still points to Afternic lander/nameservers '
+                        'and unparking failed. Switch the sales lander or restore base nameservers first '
+                        '(or pass force=true to override).'
+                    ),
+                    'steps': steps,
+                }), 409
+
+        # Delete-Second: remove the Afternic listing after unparking succeeded (or force=True)
         try:
             AFTERNIC.delete_listing(name)
         except RuntimeError as e:
@@ -298,7 +358,7 @@ def api_afternic_unlist():
                               'detail': 'Already absent from the Afternic portfolio'})
             else:
                 code = 422 if '422' in str(e) else 400
-                return jsonify({'success': False, 'error': str(e), 'steps': steps}), code
+                return jsonify({'success': False, 'error': _mask_log_secrets(str(e)), 'steps': steps}), code
         else:
             steps.append({'step': 'api_unlist', 'status': 'ok', 'detail': 'Afternic listing removed'})
         # Local: mirror removed, listing set Inactive, marketplaces column cleaned
@@ -310,13 +370,13 @@ def api_afternic_unlist():
         if 'afternic' in mkt:
             mkt.remove('afternic')
             cursor.execute('UPDATE domains SET marketplaces = ? WHERE id = ?', (','.join(sorted(mkt)), domain_id))
-        if data.get('with_unparking'):
-            _afternic_unpark_dns(conn, domain, steps)
+        if is_afternic_lander:
+            cursor.execute("UPDATE domains SET sales_lander = '', landing_page_url = '' WHERE id = ?", (domain_id,))
         conn.commit()
         _dl = None
         if any(s['status'] in ('manual', 'failed', 'warning') for s in steps):
             _dl = RegistrarManager.get_adapter(domain['registrar']).get_deep_link(name)
-        notify_dns_event(f"Delisted Afternic — {name}", name, steps, _dl)
+        notify_dns_event(f"Delisted Afternic - {name}", name, steps, _dl)
         return jsonify({'success': True, 'steps': steps, 'deep_link': _dl,
                         'message': f'{name} delisted from Afternic'})
     except Exception as e:
@@ -543,37 +603,66 @@ def api_atom_status():
 @bp.route('/api/dynadot/sync-marketplace', methods=['POST'])
 @bp.route('/api/dynadot/sync', methods=['POST'])
 def api_dynadot_sync_marketplace():
-    """Read-only Dynadot sync (open marketplace / Other Registrar) -> CRM.
+    """Read-only Dynadot sync (native API3 + open marketplace / Other Registrar v2) -> CRM.
 
-    Returns the live v2 state (for_sale_type + price) and the mirror in marketplace_listings (DY) +
-    marketplaces column. 'Buy Now' + price -> Active (listed); otherwise -> 'Non-listed'.
-    Nothing is written at Dynadot (read-only)."""
+    Merges native Dynadot domains (isForSale == 'yes' via API3 list_domain) and external
+    Other-Registrar listings (REST v2), preserving active native listings when syncing."""
     from registrars import DynadotAdapter
     adapter = DynadotAdapter()
     if not adapter.is_configured():
         return jsonify({'success': False, 'error': 'Dynadot is not configured in .env'}), 400
+    v2_state = {}
+    v2_err = None
     try:
         lst = adapter.get_other_registrar_listings()
+        if lst.get('success'):
+            v2_state = {d['domain_name']: d for d in lst.get('domains', [])}
+        else:
+            v2_err = lst.get('error', 'Fetch Dynadot v2 failed')
     except Exception as e:
-        return jsonify({'success': False, 'error': f'Fetch Dynadot v2 failed: {str(e)[:200]}'}), 502
-    if not lst.get('success'):
-        return jsonify({'success': False, 'error': lst.get('error', 'Fetch Dynadot v2 failed'), 'status': lst}), 502
-    v2_state = {d['domain_name']: d for d in lst.get('domains', [])}
+        v2_err = f'Fetch Dynadot v2 failed: {str(e)[:200]}'
+
+    native_state = {}
+    native_err = None
+    try:
+        native_state = adapter.get_native_for_sale_listings()
+    except Exception as e:
+        native_err = f'Fetch Dynadot API3 native failed: {str(e)[:200]}'
+
+    if v2_err and native_err:
+        return jsonify({'success': False, 'error': f'{v2_err}; {native_err}'}), 502
+
+    combined_state = dict(v2_state)
+    for dom_k, nat_st in (native_state or {}).items():
+        if dom_k not in combined_state:
+            combined_state[dom_k] = dict(nat_st)
+
     conn = get_db()
     cursor = conn.cursor()
-    result = {'listed_count': 0, 'non_liste_count': 0, 'dynadot_total': len(v2_state),
+    result = {'listed_count': 0, 'non_liste_count': 0, 'dynadot_total': len(combined_state),
               'unknown_domains': [], 'errors': []}
+    if v2_err:
+        result['errors'].append(v2_err)
+    if native_err:
+        result['errors'].append(native_err)
     try:
-        doms = cursor.execute("SELECT id, domain_name FROM domains").fetchall()
+        doms = cursor.execute("SELECT id, domain_name, buy_now_price FROM domains").fetchall()
         for row in doms:
             name = (row['domain_name'] or '').lower()
-            state = v2_state.pop(name, None)
+            state = combined_state.pop(name, None)
+            if state is not None and state.get('native') and not state.get('price'):
+                prev = cursor.execute(
+                    "SELECT price FROM dynadot_sync WHERE lower(domain_name) = ?", (name,)
+                ).fetchone()
+                fallback_p = (prev['price'] if prev and prev['price'] else None) or row['buy_now_price'] or 0
+                if fallback_p:
+                    state['price'] = str(fallback_p)
             res = _mirror_dynadot_domain(cursor, row['id'], name, state)
             if res == 'listed':
                 result['listed_count'] += 1
             else:
                 result['non_liste_count'] += 1
-        result['unknown_domains'] = sorted(v2_state.keys())
+        result['unknown_domains'] = sorted(combined_state.keys())
         conn.commit()
         result['success'] = True
         result['message'] = (f"Sync Dynadot OK: {result['listed_count']} listed, "
@@ -726,12 +815,18 @@ def api_atom_sync():
                 continue
             disp_sold = 'Sold' if (ml['status'] or '') == 'Vendu' else 'Inactive'
             cursor.execute("UPDATE marketplace_listings SET listing_status = ? WHERE id = ?", (disp_sold, ml['id']))
+            cursor.execute("DELETE FROM atom_sync WHERE lower(domain_name) = ?", (ml['domain_name'].lower(),))
             cur_mkt = cursor.execute('SELECT marketplaces FROM domains WHERE id = ?', (ml['domain_id'],)).fetchone()[0] or ''
             mkt = set(m.strip() for m in cur_mkt.split(',') if m.strip())
             if 'atom' in mkt:
                 mkt.remove('atom')
                 cursor.execute('UPDATE domains SET marketplaces = ? WHERE id = ?', (','.join(sorted(mkt)), ml['domain_id']))
             result['delisted_count'] += 1
+        # Purge any orphaned/ghost rows in atom_sync absent from Atom remote portfolio
+        for arow in cursor.execute("SELECT domain_name FROM atom_sync").fetchall():
+            aname = (arow['domain_name'] or '').strip().lower()
+            if aname and aname not in remote_names:
+                cursor.execute("DELETE FROM atom_sync WHERE lower(domain_name) = ?", (aname,))
         conn.commit()
         # Sales (full history - deduplicated) -> domain_sales + Vendu + Telegram
         try:
@@ -870,7 +965,7 @@ def api_atom_update():
 @bp.route('/api/atom/unlist', methods=['POST'])
 def api_atom_unlist():
     """Removes the Atom listing (GET /remove-domain) - Standard only.
-    Premium: refused (7 days notice to the Atom team)."""
+    Premium: refused (30-day manual removal notice required on the Atom dashboard)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     if not domain_id:
@@ -889,10 +984,10 @@ def api_atom_unlist():
                             'error': 'ATOM_API_KEY / ATOM_USER_ID missing in .env'}), 400
         row = cursor.execute('SELECT listing_type FROM atom_sync WHERE domain_name = ?', (name,)).fetchone()
         ltype = (row['listing_type'] if row else '') or ''
-        if ltype == 'premium':
+        if 'premium' in ltype.lower():
             return jsonify({'success': False,
-                            'error': 'Premium listing — API deletion not possible (7 days notice '
-                                     "to the Atom team). Contact support@atom.com."}), 400
+                            'error': 'Premium listing - API deletion not possible (30-day manual removal notice '
+                                     "required on the Atom dashboard). Contact support@atom.com."}), 400
         res = None
         try:
             res = ATOM.remove_domain(name)
@@ -903,6 +998,7 @@ def api_atom_unlist():
                 res = None
             else:
                 return jsonify({'success': False, 'error': msg}), 400
+        cursor.execute("DELETE FROM atom_sync WHERE lower(domain_name) = ?", (name,))
         cursor.execute("UPDATE marketplace_listings SET listing_status = 'Inactive' "
                        "WHERE domain_id = ? AND marketplace = 'Atom'", (domain_id,))
         cur_mkt = cursor.execute('SELECT marketplaces FROM domains WHERE id = ?', (domain_id,)).fetchone()[0] or ''

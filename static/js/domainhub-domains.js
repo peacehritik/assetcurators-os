@@ -20,14 +20,8 @@
 
     window.isDomainNsLocked = function (d) {
         if (!d) return false;
-        // Aligned with the backend (_cloudflare_locked): a Cloudflare domain
-        // ALWAYS keeps its NS locked in portfolio.db (its CF zone manages its
-        // own nameservers), regardless of the ns_locked column.
-        if (window.hasCloudflareNameservers(d)) {
-            return true;
-        }
-        // BATCH-2: the backend's effective_ns_locked (single source of
-        // truth) is preferred over the raw ns_locked column.
+        // Faithful DB state: backend effective_ns_locked reflects the real
+        // ns_locked column (CF defaults to 1 on first discovery, unlockable by operator).
         if (d.effective_ns_locked !== undefined && d.effective_ns_locked !== null) {
             return d.effective_ns_locked === true || Number(d.effective_ns_locked) === 1;
         }
@@ -116,17 +110,29 @@
 
         var isCf = window.hasCloudflareNameservers(d);
         var currentlyLocked = window.isDomainNsLocked(d);
-        // BATCH-2: a Cloudflare domain NEVER unlocks its NS (the backend
-        // answers 403): the toggle forces ns_locked=1 while records_unlocked
-        // stays an explicit operator choice (0 <-> 1).
-        var nextLocked = isCf ? 1 : (currentlyLocked ? 0 : 1);
+        var confirmFn = (typeof window !== "undefined" && typeof window.confirm === "function")
+            ? window.confirm
+            : (typeof confirm === "function" ? confirm : null);
+        if (isCf && currentlyLocked && confirmFn) {
+            var okUnlock = confirmFn(
+                "Warning: " + d.domain_name + " uses Cloudflare nameservers (active website). " +
+                "Unlocking nameservers allows changing or restoring NS away from Cloudflare. " +
+                "Direct DNS-Safe Sales Landers remain blocked (403). Continue?"
+            );
+            if (!okUnlock) return;
+        }
+        // Operator can freely lock (1) or unlock (0) NS on Cloudflare domains too;
+        // records_unlocked stays independent on CF.
+        var nextLocked = currentlyLocked ? 0 : 1;
         var nextRecordsUnlocked = isCf
-            ? (Number(d.records_unlocked) === 1 ? 0 : 1)
+            ? (Number(d.records_unlocked) === 1 ? 1 : 0)
             : (nextLocked === 0 ? 1 : 0);
 
         var prevLocked = d.ns_locked;
+        var prevEffLocked = d.effective_ns_locked;
         var prevRecordsUnlocked = d.records_unlocked;
         d.ns_locked = nextLocked;
+        d.effective_ns_locked = Boolean(nextLocked);
         d.records_unlocked = nextRecordsUnlocked;
         window.applyPortfolioFilters();
 
@@ -150,9 +156,8 @@
                     var target = window.resolveActiveDnsTarget(d);
                     if (out.ok && out.data.success !== false) {
                         if (isCf) {
-                            window.showDhToast(d.domain_name + " : DNS records " +
-                                (nextRecordsUnlocked ? "unlocked" : "locked") +
-                                " on the Cloudflare API (Nameservers stay permanently locked).");
+                            window.showDhToast(d.domain_name + " : Cloudflare nameservers " +
+                                (nextLocked ? "locked" : "unlocked") + " in portfolio.db.");
                         } else if (nextLocked === 1) {
                             window.showDhToast(d.domain_name + " : Nameservers locked in portfolio.db (DNS route: " + target.provider + ").");
                         } else {
@@ -161,6 +166,7 @@
                         window.loadPortfolioFromDb();
                     } else {
                         d.ns_locked = prevLocked;
+                        d.effective_ns_locked = prevEffLocked;
                         d.records_unlocked = prevRecordsUnlocked;
                         window.applyPortfolioFilters();
                         window.showDhToast((out.data && out.data.error) || ("NS lock update failed for " + d.domain_name + ": " + window._dhPlainHttp(out.code)), true);
@@ -168,6 +174,7 @@
                 })
                 .catch(function (e) {
                     d.ns_locked = prevLocked;
+                    d.effective_ns_locked = prevEffLocked;
                     d.records_unlocked = prevRecordsUnlocked;
                     window.applyPortfolioFilters();
                     window.showDhToast("NS lock request failed: " + (e && e.message ? e.message : e), true);
@@ -178,9 +185,30 @@
     window.bulkSetNsLockSelected = function (lockState) {
         var selected = Array.from(window.DH_STATE.selectedDomains);
         if (!selected.length) return;
+        var allowCfUnlock = false;
+        if (!lockState) {
+            var selSet = {};
+            selected.forEach(function (n) { selSet[String(n || "").toLowerCase()] = true; });
+            var cfToUnlock = (window.DH_STATE.domains || []).filter(function (item) {
+                var nm = String(item.domain_name || "").toLowerCase();
+                return selSet[nm] && window.hasCloudflareNameservers(item) && window.isDomainNsLocked(item);
+            }).map(function (item) { return item.domain_name; });
+            if (cfToUnlock.length) {
+                var confirmFn = (typeof window !== "undefined" && typeof window.confirm === "function")
+                    ? window.confirm
+                    : (typeof confirm === "function" ? confirm : null);
+                if (confirmFn) {
+                    var okBulk = confirmFn(
+                        "Warning: " + cfToUnlock.length + " selected domain(s) use Cloudflare nameservers (active website): " +
+                        cfToUnlock.join(", ") + ". Unlocking nameservers allows changing NS away from Cloudflare. Continue?"
+                    );
+                    if (!okBulk) return;
+                }
+                allowCfUnlock = true;
+            }
+        }
         // No optimistic state change: the table is re-synchronized from the
-        // server only after the backend confirms (Cloudflare domains are
-        // skipped server-side and must keep their locked state in the UI).
+        // server only after the backend confirms.
         _runAct("bulkNsLock", function () {
             return fetch("/api/domains/bulk-ns-lock", {
                 method: "POST",
@@ -188,7 +216,8 @@
                 body: JSON.stringify({
                     domains: selected,
                     ns_locked: lockState ? 1 : 0,
-                    records_unlocked: lockState ? 0 : 1
+                    records_unlocked: lockState ? 0 : 1,
+                    allow_cloudflare_unlock: allowCfUnlock
                 })
             })
                 .then(function (r) {
@@ -202,7 +231,7 @@
                         var summary = updated + " of " + selected.length + " domain(s) " +
                             (lockState ? "locked" : "unlocked") + " in portfolio.db.";
                         if (out.data.skipped_cloudflare) {
-                            summary += " " + out.data.skipped_cloudflare + " skipped (Cloudflare: NS lock is permanent).";
+                            summary += " " + out.data.skipped_cloudflare + " Cloudflare domain(s) skipped (confirmation required).";
                         }
                         window.showDhToast(summary);
                         window.loadPortfolioFromDb();

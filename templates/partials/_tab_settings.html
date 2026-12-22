@@ -673,12 +673,26 @@
                         <input type="text" id="wl-tagline" aria-label="White label tagline" class="dh-input" style="width:100%;" maxlength="200" placeholder="Premium domains, ready to transfer.">
                     </div>
                     <div>
-                        <label for="wl-logo-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Logo URL</label>
+                        <label for="wl-logo-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Logo (Upload or URL)</label>
                         <input type="url" id="wl-logo-url" aria-label="Logo URL" class="dh-input" style="width:100%;" maxlength="500" placeholder="https://.../logo.png">
+                        <div style="display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                            <label for="wl-logo-file" class="dh-btn dh-btn-sm dh-btn-outline" style="cursor:pointer; margin:0;">Upload Logo</label>
+                            <input type="file" id="wl-logo-file" accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); border:0;">
+                            <button type="button" id="wl-logo-remove" class="dh-btn dh-btn-sm dh-btn-outline" style="display:none;" onclick="window.clearWhiteLabelAsset('logo')">Remove</button>
+                            <img id="wl-logo-preview" alt="Logo preview" style="display:none; height:28px; max-width:120px; object-fit:contain; border:1px solid var(--dh-border); border-radius:6px; padding:2px; background:var(--dh-bg-subtle);">
+                        </div>
+                        <small id="wl-logo-summary" style="display:block; font-size:11px; color:var(--dh-text-muted); margin-top:4px;">PNG, JPEG, WEBP, or ICO up to 256 KB, or paste an https:// URL.</small>
                     </div>
                     <div>
-                        <label for="wl-favicon-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Favicon URL</label>
+                        <label for="wl-favicon-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Favicon (Upload or URL)</label>
                         <input type="url" id="wl-favicon-url" aria-label="Favicon URL" class="dh-input" style="width:100%;" maxlength="500" placeholder="https://.../favicon.ico">
+                        <div style="display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+                            <label for="wl-favicon-file" class="dh-btn dh-btn-sm dh-btn-outline" style="cursor:pointer; margin:0;">Upload Favicon</label>
+                            <input type="file" id="wl-favicon-file" accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon" style="position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); border:0;">
+                            <button type="button" id="wl-favicon-remove" class="dh-btn dh-btn-sm dh-btn-outline" style="display:none;" onclick="window.clearWhiteLabelAsset('favicon')">Remove</button>
+                            <img id="wl-favicon-preview" alt="Favicon preview" style="display:none; width:28px; height:28px; object-fit:contain; border:1px solid var(--dh-border); border-radius:6px; padding:2px; background:var(--dh-bg-subtle);">
+                        </div>
+                        <small id="wl-favicon-summary" style="display:block; font-size:11px; color:var(--dh-text-muted); margin-top:4px;">PNG, JPEG, WEBP, or ICO up to 128 KB, or paste an https:// URL.</small>
                     </div>
                     <div>
                         <label for="wl-accent-color" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Accent Color</label>
@@ -711,6 +725,14 @@
                     <div>
                         <label for="wl-footer" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">Footer Text</label>
                         <input type="text" id="wl-footer" aria-label="Footer text" class="dh-input" style="width:100%;" maxlength="200" placeholder="Contact: sales@myname.com">
+                    </div>
+                    <div>
+                        <label for="wl-x-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">X (Twitter) Profile URL</label>
+                        <input type="url" id="wl-x-url" aria-label="X (Twitter) profile URL" class="dh-input" style="width:100%;" maxlength="300" placeholder="https://x.com/yourhandle">
+                    </div>
+                    <div>
+                        <label for="wl-linkedin-url" style="display:block; font-size:12px; font-weight:600; color:var(--dh-text-muted); margin-bottom:5px;">LinkedIn Profile URL</label>
+                        <input type="url" id="wl-linkedin-url" aria-label="LinkedIn profile URL" class="dh-input" style="width:100%;" maxlength="300" placeholder="https://www.linkedin.com/in/yourhandle/">
                     </div>
                     <div style="display:flex; align-items:flex-end; padding-bottom:8px;">
                         <label style="display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--dh-text-secondary); cursor:pointer;">

@@ -7,12 +7,15 @@ from datetime import date
 from datetime import datetime
 from datetime import timedelta
 from registrars import RegistrarManager
+import ipaddress
 import json
 import pytz
 import re
 import requests
+import socket
 import urllib.parse
-from app import ALLOWED_DOMAIN_FIELDS, IMPORT_MAX_FILE_BYTES, IMPORT_MAX_LINES, IMPORT_SOURCES, MARKETPLACE_KEYS, NS_TAKEOVER_PRESETS, SALES_LANDER_COMMISSION_NOTES, SALES_LANDER_KEYS, SALES_LANDER_LABELS, SNAPSHOT_KPI_FIELDS, WHITE_LABEL_SETTINGS, _apply_sales_lander_for_domain, _atom_disp, _build_lander_redirect_url, _cascade_delist_everywhere, _enqueue_pending_delist, _finalize_or_retry_delist, _cloudflare_locked, _expiry_lifecycle_stage, _get_financial_defaults, _get_lander_dns_targets, _https_lander_badge, _import_num, _job_start, _JobRejectedError, _job_rejected_response, _parking_marketplace, _parse_expiry, _parse_import_csv, _process_add_domain_spec, _record_price_history, _renewal_cost_for_tld, _resolve_domain_dns_policy, _resolve_sales_lander_display, _run_lander_set_bulk, _run_lander_set_single, _run_restore_realign_job, _sync_dns_state, _sync_domain_renewal_cost, _validate_price_invariant, _validate_probe_url, _validate_public_ipv4, _verify_live_renewal_for_restore, _white_label_current, _white_label_read, app, audit_dns, get_db, normalize_domain_name, row_to_dict, take_portfolio_snapshot
+from services import ssrf
+from app import ALLOWED_DOMAIN_FIELDS, IMPORT_MAX_FILE_BYTES, IMPORT_MAX_LINES, IMPORT_SOURCES, MARKETPLACE_KEYS, NS_TAKEOVER_PRESETS, SALES_LANDER_COMMISSION_NOTES, SALES_LANDER_KEYS, SALES_LANDER_LABELS, SNAPSHOT_KPI_FIELDS, WHITE_LABEL_SETTINGS, _apply_sales_lander_for_domain, _atom_disp, _build_lander_redirect_url, _cascade_delist_everywhere, _cf_ns_change_blocked, _enqueue_pending_delist, _finalize_or_retry_delist, _cloudflare_locked, _expiry_lifecycle_stage, _get_financial_defaults, _get_lander_dns_targets, _https_lander_badge, _import_num, _job_start, _JobRejectedError, _job_rejected_response, _parking_marketplace, _parse_expiry, _parse_import_csv, _process_add_domain_spec, _record_price_history, _renewal_cost_for_tld, _resolve_domain_dns_policy, _resolve_sales_lander_display, _run_lander_set_bulk, _run_lander_set_single, _run_restore_realign_job, _sync_dns_state, _sync_domain_renewal_cost, _validate_brand_asset_field, _validate_price_invariant, _validate_probe_url, _validate_public_ipv4, _verify_live_renewal_for_restore, _white_label_current, _white_label_read, app, audit_dns, get_db, normalize_domain_name, row_to_dict, take_portfolio_snapshot
 
 bp = Blueprint('portfolio', __name__)
 
@@ -639,7 +642,7 @@ def api_bulk_action():
 
         elif action == 'fetch_nameservers':
             for did in domain_ids:
-                row = cursor.execute("SELECT domain_name, registrar FROM domains WHERE id = ?", (did,)).fetchone()
+                row = cursor.execute("SELECT domain_name, registrar, dns_provider FROM domains WHERE id = ?", (did,)).fetchone()
                 if not row:
                     continue
                 reg_name = row['registrar'] or ''
@@ -655,8 +658,13 @@ def api_bulk_action():
                     print(f"[BULK FETCH_NS ERROR] {row['domain_name']}: {exc}")
                 if ns_list_raw:
                     ns_str = ",".join(ns_list_raw)
-                    dns_provider = "Cloudflare" if RegistrarManager.is_cloudflare_ns(ns_list_raw) else reg_name
-                    cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ? WHERE id = ?", (ns_str, dns_provider, did))
+                    was_cf = ((row['dns_provider'] or '').strip().lower() == 'cloudflare')
+                    is_cf_now = RegistrarManager.is_cloudflare_ns(ns_list_raw)
+                    dns_provider = "Cloudflare" if is_cf_now else reg_name
+                    if not was_cf and is_cf_now:
+                        cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ?, ns_locked = 1 WHERE id = ?", (ns_str, dns_provider, did))
+                    else:
+                        cursor.execute("UPDATE domains SET current_nameservers = ?, dns_provider = ? WHERE id = ?", (ns_str, dns_provider, did))
                     # Real columns of dns_audit_logs (the previous INSERT
                     # failed silently: 'action' does not exist, provider/timestamp NOT NULL).
                     try:
@@ -915,16 +923,10 @@ def api_update_domain():
                 return jsonify({'error': 'Invalid jev_decision (must be one of: RENEW, DROP, REVIEW, N/A)'}), 400
             value = jd_val
 
-        # Cloudflare airtightness - never unlock NS nor enable a
-        # sales_lander on a CF domain. records_unlocked is an explicit
-        # operator toggle: it only gates the manual A/CNAME/MX/AAAA/TXT
-        # writes on the Cloudflare API (NS records stay strictly locked).
+        # Cloudflare guard: never allow setting an active sales_lander on a CF
+        # domain (page served by Cloudflare). Operator ns_locked (0 or 1) is respected.
         _, is_cf = _cloudflare_locked(cursor, domain_id)
         if is_cf:
-            _truthy = (1, True, '1', 'true')
-            if field == 'ns_locked' and value not in _truthy:
-                conn.close()
-                return jsonify({'error': 'Cloudflare domain: cannot disable ns_locked (Nameservers locked by Cloudflare protection)'}), 403
             if field == 'sales_lander' and str(value or '').strip().lower() not in ('', 'none'):
                 conn.close()
                 return jsonify({'error': 'Cloudflare domain: cannot set an active sales_lander (sales page served by Cloudflare)'}), 403
@@ -1566,10 +1568,23 @@ def api_white_label_save():
         if name == 'show_price':
             val = '1' if val in ('1', 'true', 'on', 'yes') else '0'
         if len(val) > max_len:
-            return jsonify({'error': '%s: max %d characters' % (name, max_len)}), 400
-        if name in ('logo_url', 'favicon_url') and val:
-            if not re.fullmatch(r'https?://[^\s]+', val):
-                return jsonify({'error': '%s must be a full http(s) URL' % name}), 400
+            return jsonify({'success': False, 'error': '%s: max %d characters' % (name, max_len), 'status': 400}), 400
+        if name in ('x_url', 'linkedin_url'):
+            # Empty is allowed; otherwise a full http(s) URL without spaces.
+            # Rejects javascript:, data:, and any non-http(s) scheme.
+            if val and not re.fullmatch(r'https?://[^\s]+', val):
+                return jsonify({
+                    'success': False,
+                    'error': '%s must be a full http:// or https:// URL without spaces' % name,
+                }), 400
+        if name in ('logo_url', 'favicon_url'):
+            if val:
+                try:
+                    val = _validate_brand_asset_field(name, val)
+                except ValueError as ve:
+                    return jsonify({'success': False, 'error': '%s: %s' % (name, ve), 'status': 400}), 400
+            saved[db_key] = val
+            continue
         if name == 'accent_color':
             if not re.fullmatch(r'#[0-9a-fA-F]{6}', val):
                 return jsonify({'error': 'accent_color must be a hex color like #10b981'}), 400
@@ -2020,21 +2035,25 @@ def api_lander_set_single(domain_id):
         dom_name = domain['domain_name']
         _, is_cf = _cloudflare_locked(cursor, domain_id)
         if is_cf:
-            cf_err = f'Forbidden: {dom_name} is on Cloudflare (active website, sales lander forbidden).'
-            cf_step = [{'step': 'cloudflare_guard', 'status': 'failed', 'detail': cf_err}]
-            return jsonify({
-                'success': False,
-                'status': 403,
-                'error': cf_err,
-                'domain': dom_name,
-                'lander': lander,
-                'lander_status': 'blocked_cloudflare',
-                'strategy': strategy,
-                'https_mode': 'none',
-                'commission_note': SALES_LANDER_COMMISSION_NOTES.get(lander, ''),
-                'blocking_lock': None,
-                'steps': cf_step,
-            }), 403
+            cf_blk = True
+            if strategy == 'ns_takeover':
+                _, cf_blk, _ = _cf_ns_change_blocked(cursor, domain_id)
+            if cf_blk:
+                cf_err = f'Forbidden: {dom_name} is on Cloudflare (active website, sales lander forbidden).'
+                cf_step = [{'step': 'cloudflare_guard', 'status': 'failed', 'detail': cf_err}]
+                return jsonify({
+                    'success': False,
+                    'status': 403,
+                    'error': cf_err,
+                    'domain': dom_name,
+                    'lander': lander,
+                    'lander_status': 'blocked_cloudflare',
+                    'strategy': strategy,
+                    'https_mode': 'none',
+                    'commission_note': SALES_LANDER_COMMISSION_NOTES.get(lander, ''),
+                    'blocking_lock': None,
+                    'steps': cf_step,
+                }), 403
         if not async_job:
             raw_res = _apply_sales_lander_for_domain(
                 conn, domain, lander,
@@ -2097,7 +2116,7 @@ def api_lander_set_single(domain_id):
                 'catchall_impacted_by_ns': bool(res.get('catchall_impacted_by_ns', False)),
                 'message': msg,
             }
-            for _k in ('catchall_status', 'base_nameservers', 'current_nameservers'):
+            for _k in ('catchall_status', 'base_nameservers', 'current_nameservers', 'warning'):
                 if _k in res:
                     resp_ok[_k] = res[_k]
             return jsonify(resp_ok)
@@ -2157,12 +2176,308 @@ def api_lander_set_bulk():
     })
 
 
+def _normalize_host_setting(raw_val):
+    """Extracts a lowercase plain hostname from a setting such as white_label_storefront_domain."""
+    s = str(raw_val or '').strip().lower()
+    if not s:
+        return ''
+    if '://' in s:
+        try:
+            s = (urllib.parse.urlparse(s).hostname or '').strip().lower()
+        except Exception:
+            s = ''
+    else:
+        s = s.split('/')[0].split(':')[0].strip()
+    return s.rstrip('.')
+
+
+def _resolve_apex_dns_ips(host):
+    """Resolves A/AAAA records for `host`. Returns (sorted_ips, error_str_or_none)."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError) as e:
+        return [], str(e)
+    ips = []
+    seen = set()
+    for info in infos or []:
+        try:
+            ip_str = str(info[4][0]).strip()
+        except Exception:
+            continue
+        if ip_str and ip_str not in seen:
+            seen.add(ip_str)
+            ips.append(ip_str)
+    if not ips:
+        return [], 'No A/AAAA record returned by DNS'
+    return ips, None
+
+
+def _classify_probe_exception(exc):
+    """Classifies network/TLS exceptions from a single scheme probe."""
+    raw = f"{type(exc).__name__}: {str(exc)}"
+    low = raw.lower()
+    is_ssl = isinstance(exc, requests.exceptions.SSLError) or any(
+        tok in low for tok in (
+            'sslerror', 'tlsv1_alert', 'tlsv1 alert', 'sslv3_alert',
+            'err_ssl_protocol_error', 'wrong_version_number', 'handshake',
+            'certificate verify failed', 'certificate_verify_failed',
+        )
+    )
+    is_edge_disconnect = any(
+        tok in low for tok in (
+            'remotedisconnected', 'remote end closed connection',
+            'err_empty_response', 'connection aborted', 'connectionreseterror',
+        )
+    )
+    is_timeout = isinstance(exc, requests.exceptions.Timeout) or 'timed out' in low or 'timeout' in low
+    return {
+        'raw_error': raw,
+        'is_ssl_error': is_ssl,
+        'is_edge_disconnect': is_edge_disconnect,
+        'is_timeout': is_timeout,
+    }
+
+
+def _all_ips_global(ips):
+    if not ips:
+        return False
+    for ip_str in ips:
+        try:
+            if not ssrf._is_global(ipaddress.ip_address(ip_str)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _probe_single_scheme(scheme, clean):
+    """Probes `scheme://clean/` up to 6 redirects with per-hop SSRF validation."""
+    current = f"{scheme}://{clean}/"
+    chain = []
+    resp = None
+    blocked_reason = ''
+    error = None
+    raw_error = ''
+    is_ssl_error = False
+    is_edge_disconnect = False
+    is_timeout = False
+    body_snippet = ''
+    x_served_by = ''
+    final_url = ''
+    final_status = 0
+
+    try:
+        for _hop in range(6):
+            try:
+                _validate_probe_url(current)
+            except ValueError:
+                retried_ok = False
+                blocked_reason = 'ssrf_blocked'
+                error = 'Blocked redirect to non-public target'
+                try:
+                    p_cur = urllib.parse.urlparse(current)
+                    host = (p_cur.hostname or '').strip().lower().rstrip('.')
+                    if p_cur.scheme in ('http', 'https') and host:
+                        try:
+                            ipaddress.ip_address(host)
+                        except ValueError:
+                            ips, _ = _resolve_apex_dns_ips(host)
+                            if not ips:
+                                blocked_reason = 'dns_missing'
+                                error = f'DNS does not resolve yet for {host} (no A/AAAA record at apex)'
+                            elif _all_ips_global(ips):
+                                try:
+                                    _validate_probe_url(current)
+                                    retried_ok = True
+                                    blocked_reason = ''
+                                    error = None
+                                except ValueError:
+                                    pass
+                except Exception:
+                    pass
+                if not retried_ok:
+                    break
+
+            resp = requests.get(
+                current,
+                timeout=(6, 12),
+                allow_redirects=False,
+                headers={'User-Agent': 'DomainPortfolioCRM-Probe/1.0'},
+            )
+            status_code = int(getattr(resp, 'status_code', 0) or 0)
+            hdrs_obj = getattr(resp, 'headers', None) or {}
+            if status_code in (301, 302, 303, 307, 308):
+                loc = str(hdrs_obj.get('Location') or hdrs_obj.get('location') or '').strip()
+                if loc:
+                    chain.append({'url': loc[:160], 'status': status_code})
+                    current = urllib.parse.urljoin(current, loc)
+                    if hasattr(resp, 'close') and callable(resp.close):
+                        resp.close()
+                    resp = None
+                    continue
+
+            raw_url = getattr(resp, 'url', None)
+            final_url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else current
+            final_status = status_code
+            try:
+                x_served_by = str(hdrs_obj.get('X-Served-By') or hdrs_obj.get('x-served-by') or '').strip()
+            except Exception:
+                x_served_by = ''
+            raw_text = getattr(resp, 'text', '')
+            if isinstance(raw_text, bytes):
+                raw_text = raw_text.decode('utf-8', errors='replace')
+            elif not isinstance(raw_text, str):
+                raw_text = ''
+            body_snippet = raw_text[:8192]
+            chain.append({'url': final_url[:200], 'status': final_status})
+            if hasattr(resp, 'close') and callable(resp.close):
+                resp.close()
+            resp = None
+            break
+        else:
+            if resp is not None and hasattr(resp, 'close') and callable(resp.close):
+                resp.close()
+            resp = None
+            error = 'Redirect chain limit reached (max 6 hops)'
+            raw_error = error
+    except Exception as exc:
+        if resp is not None and hasattr(resp, 'close') and callable(resp.close):
+            try:
+                resp.close()
+            except Exception:
+                pass
+        meta = _classify_probe_exception(exc)
+        error = f"{scheme} : {str(exc)[:160]}"
+        raw_error = meta['raw_error']
+        is_ssl_error = meta['is_ssl_error']
+        is_edge_disconnect = meta['is_edge_disconnect']
+        is_timeout = meta['is_timeout']
+
+    return {
+        'scheme': scheme,
+        'responded': bool(final_status > 0 and final_url and not blocked_reason),
+        'blocked_reason': blocked_reason,
+        'chain': chain,
+        'final_url': final_url[:200],
+        'final_status': final_status,
+        'error': error,
+        'raw_error': raw_error,
+        'is_ssl_error': is_ssl_error,
+        'is_edge_disconnect': is_edge_disconnect,
+        'is_timeout': is_timeout,
+        'body_snippet': body_snippet,
+        'x_served_by': x_served_by,
+    }
+
+
+def _evaluate_scheme_probe(probe, clean, lander, mp_host, storefront_host):
+    """Evaluates target compliance and CapRover failure signatures for a single scheme probe."""
+    if not probe.get('responded'):
+        return {
+            'final_host': '',
+            'final_path': '',
+            'match': None,
+            'caprover_unattached': False,
+            'caprover_redirect_misconfig': False,
+            'scheme_ok': False,
+        }
+
+    try:
+        parsed = urllib.parse.urlparse(probe['final_url'])
+        final_host = (parsed.hostname or '').lower().rstrip('.')
+        final_path = (parsed.path or '').lower()
+    except Exception:
+        final_host, final_path = '', ''
+
+    caprover_unattached = False
+    caprover_redirect_misconfig = False
+    if lander == 'sovereign':
+        if 'nothing here yet :/' in (probe.get('body_snippet') or '').lower():
+            caprover_unattached = True
+        if storefront_host and storefront_host != clean:
+            sf_hosts = {storefront_host, 'www.' + storefront_host}
+            if final_host in sf_hosts:
+                caprover_redirect_misconfig = True
+            else:
+                for hop in probe.get('chain') or []:
+                    try:
+                        hop_host = (urllib.parse.urlparse(hop.get('url') or '').hostname or '').lower().rstrip('.')
+                    except Exception:
+                        hop_host = ''
+                    if hop_host in sf_hosts:
+                        caprover_redirect_misconfig = True
+                        break
+
+    segs = [s for s in final_path.split('/') if s]
+    match = None
+    if lander != 'none':
+        on_mp = bool(mp_host and (final_host == mp_host or final_host.endswith('.' + mp_host)))
+        on_domain = (final_host == clean or final_host == 'www.' + clean)
+        on_godaddy = (final_host.endswith('godaddy.com') and any(s == clean or s.startswith(clean) for s in segs))
+        match = bool(on_mp or on_domain or on_godaddy)
+        if caprover_unattached or caprover_redirect_misconfig:
+            match = False
+
+    status_code = int(probe.get('final_status') or 0)
+    scheme_ok = bool(
+        probe.get('responded')
+        and not caprover_unattached
+        and not caprover_redirect_misconfig
+        and status_code != 404
+        and status_code < 500
+        and (lander == 'none' or match is True)
+    )
+    return {
+        'final_host': final_host,
+        'final_path': final_path,
+        'match': match,
+        'caprover_unattached': caprover_unattached,
+        'caprover_redirect_misconfig': caprover_redirect_misconfig,
+        'scheme_ok': scheme_ok,
+    }
+
+
+def _probe_technical_detail(clean, dns_ips, https_probe, http_probe):
+    """Formats a concise single-string technical summary across DNS, HTTPS, and HTTP."""
+    dns_part = f"DNS apex={','.join(dns_ips)}" if dns_ips else "DNS apex=none"
+    if https_probe and https_probe.get('responded'):
+        https_part = f"HTTPS={https_probe['final_status']} -> {https_probe['final_url']}"
+    elif https_probe:
+        https_part = f"HTTPS=ERR({https_probe.get('raw_error') or https_probe.get('error') or 'failed'})"
+    else:
+        https_part = "HTTPS=skipped"
+    if http_probe and http_probe.get('responded'):
+        http_part = f"HTTP={http_probe['final_status']} -> {http_probe['final_url']}"
+    elif http_probe:
+        http_part = f"HTTP=ERR({http_probe.get('raw_error') or http_probe.get('error') or 'failed'})"
+    else:
+        http_part = "HTTP=skipped"
+    return f"domain={clean} | {dns_part} | {https_part} | {http_part}"
+
+
+def _probes_payload(https_probe, http_probe):
+    """Builds compact JSON telemetry for the HTTPS and HTTP probes."""
+    out = {}
+    for key, p in (('https', https_probe), ('http', http_probe)):
+        if p is None:
+            out[key] = {'responded': False, 'status': 0, 'final_url': '', 'chain': [], 'error': ''}
+        else:
+            out[key] = {
+                'responded': bool(p.get('responded')),
+                'status': int(p.get('final_status') or 0),
+                'final_url': p.get('final_url') or '',
+                'chain': p.get('chain') or [],
+                'error': p.get('error') or '',
+                'x_served_by': p.get('x_served_by') or '',
+            }
+    return out
+
+
 @bp.route('/api/domain/<domain_name>/test_sales_lander', methods=['POST'])
 def api_domain_test_sales_lander(domain_name):
-    """Live redirect test: verifies the domain redirects to the chosen Sales Page
-    (internal HTTP probe 100% local, follows the redirects, zero third-party services).
-    Returns the full redirect chain, the final URL and the compliance verdict
-    against the official target of the marketplace."""
+    """Honest dual-protocol live redirect test (HTTPS + HTTP probed separately).
+    Never emits COMPLIANT / verdict='ok' unless HTTPS itself succeeds with valid
+    TLS and reaches the expected target."""
     clean = normalize_domain_name(domain_name)
     if not clean:
         return jsonify({'success': False, 'error': 'Invalid domain name'}), 400
@@ -2178,20 +2493,30 @@ def api_domain_test_sales_lander(domain_name):
             "SELECT domain_name, sales_lander, registrar FROM domains WHERE domain_name = ?",
             (clean,)
         ).fetchone()
+        sh_row = conn.execute(
+            "SELECT status FROM sellerhub_sync WHERE lower(domain_name) = ?",
+            (clean,)
+        ).fetchone()
+        sf_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ('white_label_storefront_domain',)
+        ).fetchone()
     finally:
         conn.close()
     if not row:
         return jsonify({'success': False, 'error': 'Domain not found in portfolio.db'}), 404
 
     saved_lander = (row['sales_lander'] or 'none').strip().lower() or 'none'
+    registrar_raw = (row['registrar'] or '').strip()
+    reg_low = registrar_raw.lower()
+    sh_status = (sh_row['status'] or '').strip().lower() if sh_row else ''
+    storefront_host = _normalize_host_setting(sf_row['value'] if sf_row else '')
 
     try:
         expected_url = _build_lander_redirect_url(lander, clean) if lander != 'none' else ''
     except Exception:
         expected_url = ''
 
-    # Compliance target: the expected marketplace, or the domain itself
-    # (lander "served" on the domain: Spaceship Live SSL, Dynadot native, A records).
     mp_host = {
         'atom': 'atom.com',
         'afternic': 'afternic.com',
@@ -2199,95 +2524,591 @@ def api_domain_test_sales_lander(domain_name):
         'spaceship': 'spaceship.com',
         'sellerhub': 'spaceship.com',
         'dynadot': 'dynadot.com',
-        'unstoppable': 'unstoppabledomains.com'
+        'unstoppable': 'unstoppabledomains.com',
     }.get(lander, '')
 
-    chain = []
-    final_url, final_status, probe_error = '', 0, None
-    for scheme in ('https', 'http'):
-        current = f"{scheme}://{clean}"
-        resp = None
-        blocked = False
-        try:
-            # Bounded manual loop (6 hops max, allow_redirects=False): the first target
-            # AND each resolved Location header (urljoin) are validated before leaving -
-            # http(s) scheme + PUBLIC hostname (anti-SSRF by redirect).
-            for _hop in range(6):
-                try:
-                    _validate_probe_url(current)
-                except ValueError:
-                    probe_error = 'Blocked redirect to non-public target'
-                    blocked = True
-                    break
-                resp = requests.get(current, timeout=(6, 12), allow_redirects=False,
-                                    headers={'User-Agent': 'DomainPortfolioCRM-Probe/1.0'})
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    loc = (resp.headers.get('Location') or '').strip()
-                    if loc:
-                        chain.append({'url': loc[:160], 'status': resp.status_code})
-                        current = urllib.parse.urljoin(current, loc)
-                        resp.close()
-                        continue
-                break
-            else:
-                # 6 hops exhausted (redirect loop): never stop on a 3xx.
-                if resp is not None:
-                    resp.close()
-                resp = None
-                probe_error = probe_error or 'Redirect chain limit reached (max 6 hops)'
-        except Exception as e:
-            probe_error = f"{scheme} : {str(e)[:160]}"
-        if blocked:
-            break
-        if resp is not None:
-            chain.append({'url': resp.url[:200], 'status': resp.status_code})
-            final_url, final_status = resp.url, resp.status_code
-            break
+    # Pre-flight 1: apex DNS resolution (A / AAAA)
+    dns_ips, dns_err = _resolve_apex_dns_ips(clean)
+    if not dns_ips:
+        err_msg = f'DNS does not resolve yet for {clean} (no A/AAAA record at apex)'
+        diag = {
+            'code': 'dns_missing',
+            'severity': 'error',
+            'headline': f'DNS Missing: No A/AAAA Record at Apex for {clean}',
+            'cause': (
+                f'Apex DNS lookup for {clean} returned no A or AAAA records ({dns_err or "unresolved"}), '
+                'so browsers cannot connect over HTTPS or HTTP.'
+            ),
+            'recommended_actions': [
+                'Verify the authoritative nameservers and apex A/AAAA records in Actions -> Tab 1 (DNS Zone).',
+                'Re-apply the Sales Page in Actions -> Tab 3 or wait for DNS propagation (usually 1 to 15 minutes).',
+            ],
+            'technical_detail': _probe_technical_detail(clean, [], None, None),
+        }
+        return jsonify({
+            'success': True,
+            'ok': False,
+            'domain': clean,
+            'registrar': registrar_raw,
+            'lander': lander,
+            'saved_lander': saved_lander,
+            'expected_url': expected_url,
+            'chain': [],
+            'final_url': '',
+            'final_status': 0,
+            'final_host': '',
+            'match': None,
+            'verdict': 'error',
+            'message': diag['headline'],
+            'error': err_msg,
+            'warning': None,
+            'https_ok': False,
+            'http_ok': False,
+            'dns_ips': [],
+            'probes': _probes_payload(None, None),
+            'diagnosis': diag,
+        })
 
-    if not chain:
-        return jsonify({'success': True, 'domain': clean, 'lander': lander, 'saved_lander': saved_lander,
-                        'expected_url': expected_url, 'chain': [], 'final_url': '', 'final_status': 0,
-                        'final_host': '', 'match': None, 'verdict': 'error', 'error': probe_error})
-
+    # Pre-flight 2: SSRF gate on the resolved apex host
+    preflight_ssrf_failed = False
     try:
-        _parsed = urllib.parse.urlparse(final_url)
-        final_host = (_parsed.hostname or '').lower()
-        final_path = (_parsed.path or '').lower()
-    except Exception:
-        final_host, final_path = '', ''
+        _validate_probe_url(f'https://{clean}/')
+    except ValueError:
+        if _all_ips_global(dns_ips):
+            try:
+                _validate_probe_url(f'https://{clean}/')
+            except ValueError:
+                preflight_ssrf_failed = True
+        else:
+            preflight_ssrf_failed = True
+    if preflight_ssrf_failed:
+        err_msg = 'Blocked redirect to non-public target'
+        diag = {
+            'code': 'ssrf_blocked',
+            'severity': 'error',
+            'headline': 'Blocked Non-Public Target (SSRF Protection)',
+            'cause': (
+                f'DNS resolution for {clean} ({", ".join(dns_ips)}) points to a loopback, private, '
+                'link-local, or reserved IP range blocked by SSRF protection.'
+            ),
+            'recommended_actions': [
+                f'Update the apex A/AAAA records for {clean} to point to a public routable IPv4/IPv6 address.',
+                'Re-run Test the Redirect once DNS propagates.',
+            ],
+            'technical_detail': _probe_technical_detail(clean, dns_ips, None, None),
+        }
+        return jsonify({
+            'success': True,
+            'ok': False,
+            'domain': clean,
+            'registrar': registrar_raw,
+            'lander': lander,
+            'saved_lander': saved_lander,
+            'expected_url': expected_url,
+            'chain': [],
+            'final_url': '',
+            'final_status': 0,
+            'final_host': '',
+            'match': None,
+            'verdict': 'error',
+            'message': diag['headline'],
+            'error': err_msg,
+            'warning': None,
+            'https_ok': False,
+            'http_ok': False,
+            'dns_ips': dns_ips,
+            'probes': _probes_payload(None, None),
+            'diagnosis': diag,
+        })
 
-    # Compliance: destination on the marketplace, on the domain itself
-    # (lander served on the domain), or on the GoDaddy infrastructure (Afternic/Atom
-    # are GoDaddy brands: afternic.com/forsale/<dom> 301-redirects to
-    # forsale.godaddy.com/forsale/<dom>) provided the path contains the
-    # domain (domain sales page, not the homepage).
-    _segs = [s for s in final_path.split('/') if s]
-    match = None
-    if lander != 'none':
-        on_mp = bool(mp_host and (final_host == mp_host or final_host.endswith('.' + mp_host)))
-        on_domain = (final_host == clean or final_host == 'www.' + clean)
-        on_godaddy = (final_host.endswith('godaddy.com') and any(s == clean or s.startswith(clean) for s in _segs))
-        match = on_mp or on_domain or on_godaddy
-    # Honest verdict: even if the host matches, a final page in 404 is a
-    # DEAD destination (e.g. disabled Spaceship /marketplace pages, nonexistent
-    # Dynadot URL) - the buyer lands on an error page.
-    verdict = 'no_lander' if lander == 'none' else ('ok' if match else 'mismatch')
-    if verdict == 'ok' and final_status == 404:
-        verdict = 'dead_page'
+    # Dual-protocol independent probe: HTTPS and HTTP are both tested separately.
+    https_probe = _probe_single_scheme('https', clean)
+    http_probe = _probe_single_scheme('http', clean)
 
-    # Platform alert: Spaceship disabled its public /marketplace pages.
-    # For a domain NOT registered with Spaceship, the only "Spaceship" page is the
-    # direct checkout link (valid 7 days) - not a permanent 301 destination.
-    warning = None
-    reg_low = (row['registrar'] or '').strip().lower()
+    https_eval = _evaluate_scheme_probe(https_probe, clean, lander, mp_host, storefront_host)
+    http_eval = _evaluate_scheme_probe(http_probe, clean, lander, mp_host, storefront_host)
+
+    all_err_text = ' | '.join(
+        p.get('raw_error') or p.get('error') or ''
+        for p in (https_probe, http_probe) if p
+    ).lower()
+    _sh_tls_tokens = (
+        'remotedisconnected',
+        'remote end closed connection',
+        'tlsv1_alert_internal_error',
+        'tlsv1 alert internal error',
+        'sslv3_alert_handshake_failure',
+        'err_empty_response',
+    )
+    spaceship_ssl_warning = None
+    effective_spaceship = (lander in ('spaceship', 'sellerhub')) or (
+        lander == 'none' and saved_lander in ('spaceship', 'sellerhub')
+    )
+    if effective_spaceship and any(tok in all_err_text for tok in _sh_tls_tokens):
+        mirror_note = (
+            f"Current SellerHub mirror status: '{sh_status}'."
+            if sh_status else
+            "No active SellerHub listing found in local mirror."
+        )
+        spaceship_ssl_warning = (
+            "Spaceship edge rejected the TLS/HTTP handshake: Spaceship requires a verified SellerHub "
+            "listing ('onsale') AND the \"For Sale Page\" toggle ON in the Spaceship SellerHub UI "
+            "before issuing the SSL certificate and serving the lander "
+            "(status 'onSale' alone is not enough, and this toggle is not exposed by Spaceship public "
+            "REST v1 API - only controllable via the SellerHub UI or Spaceship MCP marketplace_listing_update "
+            "with OAuth; otherwise browsers receive ERR_EMPTY_RESPONSE / TLS alert). "
+            + mirror_note
+            + " Or switch to Sovereign Lander (VPS, White-Label) (0% commission) as a 100% automatic HTTPS alternative."
+        )
+
+    non_sp_warning = None
     if lander in ('spaceship', 'sellerhub') and 'spaceship' not in reg_low:
-        warning = ("Note: Spaceship no longer has a permanent public page for this domain "
-                   "(marketplace pages disabled by Spaceship). The SellerHub listing stays active, "
-                   "but a direct payment link (valid 7 days) is generated in the Actions modal, "
-                   "tab 4 'Direct Checkout Link'.")
+        non_sp_warning = (
+            "Note: Spaceship no longer has a permanent public page for this domain "
+            "(marketplace pages disabled by Spaceship). The SellerHub listing stays active, "
+            "but a direct payment link (valid 7 days) is generated in the Actions modal, "
+            "tab 4 'Direct Checkout Link'."
+        )
 
-    return jsonify({'success': True, 'domain': clean, 'lander': lander, 'saved_lander': saved_lander,
-                    'expected_url': expected_url, 'chain': chain, 'final_url': final_url[:200],
-                    'final_status': final_status, 'final_host': final_host,
-                    'match': match, 'verdict': verdict, 'warning': warning})
+    def _merge_warnings(*parts):
+        items = [w for w in parts if w]
+        return " ".join(items) if items else None
+
+    tech_detail = _probe_technical_detail(clean, dns_ips, https_probe, http_probe)
+    probes_map = _probes_payload(https_probe, http_probe)
+
+    def _resp_payload(
+        *,
+        ok,
+        verdict,
+        chain,
+        final_url,
+        final_status,
+        final_host,
+        match,
+        https_ok,
+        http_ok,
+        error=None,
+        warning=None,
+        diagnosis,
+    ):
+        return jsonify({
+            'success': True,
+            'ok': bool(ok),
+            'domain': clean,
+            'registrar': registrar_raw,
+            'lander': lander,
+            'saved_lander': saved_lander,
+            'expected_url': expected_url,
+            'chain': chain,
+            'final_url': final_url[:200],
+            'final_status': final_status,
+            'final_host': final_host,
+            'match': match,
+            'verdict': verdict,
+            'message': diagnosis['headline'],
+            'error': error,
+            'warning': warning,
+            'https_ok': bool(https_ok),
+            'http_ok': bool(http_ok),
+            'dns_ips': dns_ips,
+            'probes': probes_map,
+            'diagnosis': diagnosis,
+        })
+
+    # Priority 1: Non-public redirect hop blocked by SSRF policy
+    if (
+        (https_probe['blocked_reason'] == 'ssrf_blocked' or http_probe['blocked_reason'] == 'ssrf_blocked')
+        and not https_eval['scheme_ok']
+    ):
+        diag = {
+            'code': 'ssrf_blocked',
+            'severity': 'error',
+            'headline': 'Blocked Redirect to Non-Public Target (SSRF Protection)',
+            'cause': (
+                f'The redirect chain for {clean} resolved to a non-public, loopback, private, '
+                'or metadata IP target blocked by SSRF protection.'
+            ),
+            'recommended_actions': [
+                'Inspect the forwarding target configured at the registrar or in the DNS zone.',
+                'Ensure every redirect hop resolves to a public hostname and IP address.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict='error', chain=[], final_url='', final_status=0,
+            final_host='', match=None, https_ok=False, http_ok=http_eval['scheme_ok'],
+            error='Blocked redirect to non-public target',
+            warning=spaceship_ssl_warning, diagnosis=diag,
+        )
+
+    # Priority 2: Unresolved hostname along redirect hop
+    if (
+        (https_probe['blocked_reason'] == 'dns_missing' or http_probe['blocked_reason'] == 'dns_missing')
+        and not https_eval['scheme_ok']
+        and not http_eval['scheme_ok']
+    ):
+        hop_err = https_probe.get('error') or http_probe.get('error') or (
+            f'DNS does not resolve yet for {clean} (no A/AAAA record at apex)'
+        )
+        diag = {
+            'code': 'dns_missing',
+            'severity': 'error',
+            'headline': 'DNS Resolution Failed Along Redirect Chain',
+            'cause': hop_err,
+            'recommended_actions': [
+                'Verify the apex A/AAAA records and redirect destination hostnames in Actions -> Tab 1.',
+                'Wait for DNS propagation and re-run Test the Redirect.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict='error', chain=[], final_url='', final_status=0,
+            final_host='', match=None, https_ok=False, http_ok=False,
+            error=hop_err, warning=spaceship_ssl_warning, diagnosis=diag,
+        )
+
+    # Priority 3: CapRover default fallback page ("Nothing here yet :/") on Sovereign Lander
+    cap_unattached_src = None
+    if https_eval['caprover_unattached']:
+        cap_unattached_src = (https_probe, https_eval)
+    elif http_eval['caprover_unattached']:
+        cap_unattached_src = (http_probe, http_eval)
+    if cap_unattached_src:
+        c_probe, c_eval = cap_unattached_src
+        diag = {
+            'code': 'caprover_unattached',
+            'severity': 'error',
+            'headline': 'CapRover Unattached: Default "Nothing here yet :/" Page Served',
+            'cause': (
+                f'DNS for {clean} reaches the Sovereign server, but CapRover App 2 (domain-lander-engine) '
+                'does not have this domain attached yet and returned the default CapRover placeholder page.'
+            ),
+            'recommended_actions': [
+                f'Attach {clean} and www.{clean} on CapRover App 2 (or run Configure CapRover v2 / re-apply Sovereign Lander in Actions Tab 3).',
+                'Enable Let\'s Encrypt SSL for the custom domain on App 2, then re-run Test the Redirect.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict='caprover_unattached',
+            chain=c_probe['chain'], final_url=c_probe['final_url'],
+            final_status=c_probe['final_status'], final_host=c_eval['final_host'],
+            match=False, https_ok=False, http_ok=False,
+            error='CapRover returned "Nothing here yet :/"', diagnosis=diag,
+        )
+
+    # Priority 4: CapRover misconfigured "Redirect all domains to" -> storefront domain
+    cap_redir_src = None
+    if https_eval['caprover_redirect_misconfig']:
+        cap_redir_src = (https_probe, https_eval)
+    elif http_eval['caprover_redirect_misconfig']:
+        cap_redir_src = (http_probe, http_eval)
+    if cap_redir_src:
+        c_probe, c_eval = cap_redir_src
+        diag = {
+            'code': 'caprover_redirect_misconfig',
+            'severity': 'error',
+            'headline': f'CapRover Misconfiguration: Redirects to Storefront ({storefront_host})',
+            'cause': (
+                f'{clean} is set to Sovereign Lander, but CapRover redirected traffic to the White-Label '
+                f'storefront ({storefront_host}) instead of serving the per-domain sales page.'
+            ),
+            'recommended_actions': [
+                'Open CapRover App 2 (domain-lander-engine) -> HTTP Settings and disable "Redirect all domains to".',
+                f'Verify {clean} stays attached as a custom domain with SSL enabled, then re-run Test the Redirect.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict='caprover_redirect_misconfig',
+            chain=c_probe['chain'], final_url=c_probe['final_url'],
+            final_status=c_probe['final_status'], final_host=c_eval['final_host'],
+            match=False, https_ok=False, http_ok=False,
+            error=f'CapRover redirected Sovereign domain to storefront {storefront_host}',
+            diagnosis=diag,
+        )
+
+    # Priority 5: HTTPS responded cleanly with valid TLS
+    if https_probe['responded']:
+        f_url = https_probe['final_url']
+        f_status = https_probe['final_status']
+        f_host = https_eval['final_host']
+        match = https_eval['match']
+        if lander == 'none':
+            diag = {
+                'code': 'no_lander',
+                'severity': 'warning',
+                'headline': f'No Sales Page Configured (none): HTTPS {f_status}',
+                'cause': f'HTTPS reached {f_host or clean} (HTTP {f_status}), and no Sales Page target is configured in portfolio.db.',
+                'recommended_actions': [
+                    'Select and apply a Sales Page in Actions -> Tab 3 if you want visitors to see a for-sale lander.',
+                ],
+                'technical_detail': tech_detail,
+            }
+            return _resp_payload(
+                ok=False, verdict='no_lander', chain=https_probe['chain'],
+                final_url=f_url, final_status=f_status, final_host=f_host,
+                match=None, https_ok=True, http_ok=http_eval['scheme_ok'],
+                warning=spaceship_ssl_warning, diagnosis=diag,
+            )
+
+        if match and f_status == 404:
+            diag = {
+                'code': 'dead_page',
+                'severity': 'error',
+                'headline': f'DEAD PAGE (HTTP 404): {f_host or clean}',
+                'cause': f'HTTPS reached the expected host ({f_host or clean}), but the destination returned HTTP 404 Not Found.',
+                'recommended_actions': [
+                    f'Verify the listing is active on {lander}, or switch to Sovereign Lander (VPS, White-Label) in Actions -> Tab 3.',
+                    'If using Spaceship from another registrar, generate a Direct Checkout Link in Actions -> Tab 4.',
+                ],
+                'technical_detail': tech_detail,
+            }
+            return _resp_payload(
+                ok=False, verdict='dead_page', chain=https_probe['chain'],
+                final_url=f_url, final_status=f_status, final_host=f_host,
+                match=match, https_ok=False, http_ok=http_eval['scheme_ok'],
+                error=f'Destination returned HTTP 404 on {f_host or clean}',
+                warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning), diagnosis=diag,
+            )
+
+        if match and f_status >= 500:
+            diag = {
+                'code': 'upstream_http_error',
+                'severity': 'error',
+                'headline': f'Upstream Error (HTTP {f_status}) on {f_host or clean}',
+                'cause': f'HTTPS TLS handshake succeeded, but {f_host or clean} returned server error HTTP {f_status}.',
+                'recommended_actions': [
+                    'Wait briefly and re-run Test the Redirect.',
+                    'Check Sovereign container health or marketplace status if the 5xx error persists.',
+                ],
+                'technical_detail': tech_detail,
+            }
+            return _resp_payload(
+                ok=False, verdict='error', chain=https_probe['chain'],
+                final_url=f_url, final_status=f_status, final_host=f_host,
+                match=match, https_ok=False, http_ok=http_eval['scheme_ok'],
+                error=f'Upstream HTTP {f_status} on {f_host or clean}',
+                warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning), diagnosis=diag,
+            )
+
+        if match:
+            anti_bot_note = ' (403 anti-bot challenge accepted on valid marketplace destination)' if f_status == 403 else ''
+            diag = {
+                'code': 'ok',
+                'severity': 'ok',
+                'headline': f'COMPLIANT: HTTPS serves the {lander} sales page ({f_host or clean})',
+                'cause': f'HTTPS completed with valid TLS (HTTP {f_status}) and reached the expected {lander} target{anti_bot_note}.',
+                'recommended_actions': [
+                    'No action required: live HTTPS sales lander routing is healthy.',
+                ],
+                'technical_detail': tech_detail,
+            }
+            return _resp_payload(
+                ok=True, verdict='ok', chain=https_probe['chain'],
+                final_url=f_url, final_status=f_status, final_host=f_host,
+                match=True, https_ok=True, http_ok=http_eval['scheme_ok'],
+                warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning), diagnosis=diag,
+            )
+
+        diag = {
+            'code': 'mismatch',
+            'severity': 'error',
+            'headline': f'MISMATCH: HTTPS Lands on {f_host or f_url} Instead of {lander}',
+            'cause': (
+                f'HTTPS responded (HTTP {f_status}) at {f_url}, which does not match expected '
+                f'sales page target {expected_url or lander}.'
+            ),
+            'recommended_actions': [
+                'Inspect apex A/CNAME/URL forwarding records in Actions -> Tab 1.',
+                'Re-apply the desired Sales Page in Actions -> Tab 3.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict='mismatch', chain=https_probe['chain'],
+            final_url=f_url, final_status=f_status, final_host=f_host,
+            match=False, https_ok=False, http_ok=False,
+            error=f'Expected {expected_url or lander}, got {f_url}',
+            warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning), diagnosis=diag,
+        )
+
+    # Priority 6: HTTPS failed while HTTP succeeded -> NEVER return COMPLIANT / ok!
+    if http_eval['scheme_ok']:
+        f_url = http_probe['final_url']
+        f_status = http_probe['final_status']
+        f_host = http_eval['final_host']
+        https_err = https_probe.get('error') or https_probe.get('raw_error') or 'HTTPS TLS handshake failed'
+        is_http_only_reg = any(r in reg_low for r in ('namecheap', 'godaddy', 'dynadot'))
+
+        if is_http_only_reg and lander != 'sovereign' and ('spaceship' not in reg_low):
+            verdict = 'http_only'
+            diag = {
+                'code': 'http_only',
+                'severity': 'warning',
+                'headline': f'HTTP-Only Forwarding: {registrar_raw or "Registrar"} Redirects on HTTP, Fails on HTTPS',
+                'cause': (
+                    f'http://{clean}/ responded (HTTP {f_status} -> {f_host or f_url}), but https://{clean}/ failed ({https_err}). '
+                    f'Registrar URL forwarding at {registrar_raw or "this registrar"} does not provide an HTTPS SSL certificate for the apex domain.'
+                ),
+                'recommended_actions': [
+                    'Switch to Sovereign Lander (VPS, White-Label) in Actions -> Tab 3 for full Let\'s Encrypt HTTPS, 0% commission, and active PurelyMail Catch-All.',
+                    'Or use explicit NS Takeover (Actions -> Tab 3) if you want marketplace-hosted HTTPS (this pauses Catch-All).',
+                ],
+                'technical_detail': tech_detail,
+            }
+        else:
+            verdict = 'ssl_pending'
+            if ('spaceship' in reg_low) or (lander in ('spaceship', 'sellerhub')):
+                mirror_txt = (
+                    f" Current SellerHub mirror status: '{sh_status}'."
+                    if sh_status else ""
+                )
+                diag = {
+                    'code': 'ssl_pending',
+                    'severity': 'warning',
+                    'headline': 'SSL Pending: HTTP Live, HTTPS Not Ready Yet (Spaceship SellerHub)',
+                    'cause': (
+                        f'http://{clean}/ responded (HTTP {f_status} -> {f_host or f_url}), while https://{clean}/ failed '
+                        f'with TLS/SSL error (ERR_SSL_PROTOCOL_ERROR: {https_err}). The Spaceship SellerHub SSL certificate '
+                        'is still being issued, or SellerHub status "onSale" alone is not enough because the "For Sale Page" '
+                        'toggle must be ON in the Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only '
+                        'controllable via the SellerHub UI or Spaceship MCP marketplace_listing_update with OAuth). '
+                        'If this domain previously used Sovereign Lander, browser HSTS caches force HTTPS and surface '
+                        'ERR_SSL_PROTOCOL_ERROR until Spaceship SSL is active.'
+                        + mirror_txt
+                    ),
+                    'recommended_actions': [
+                        'Wait 10 to 30 minutes for Spaceship SellerHub SSL provisioning, then re-run Test the Redirect.',
+                        'Verify that SellerHub status is "onSale" AND that the "For Sale Page" toggle is ON in the Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only controllable via the SellerHub UI or Spaceship MCP marketplace_listing_update with OAuth).',
+                        'Or switch to Sovereign Lander (VPS, White-Label) (0% commission) in Actions -> Tab 3 as a 100% automatic HTTPS alternative with CapRover Let\'s Encrypt SSL.',
+                    ],
+                    'technical_detail': tech_detail,
+                }
+            elif lander == 'sovereign':
+                diag = {
+                    'code': 'ssl_pending',
+                    'severity': 'warning',
+                    'headline': 'SSL Pending: Sovereign HTTP Live, CapRover HTTPS Certificate Pending',
+                    'cause': (
+                        f'http://{clean}/ reached the Sovereign lander (HTTP {f_status}), but https://{clean}/ failed ({https_err}). '
+                        'CapRover Let\'s Encrypt SSL issuance has not completed yet for this domain.'
+                    ),
+                    'recommended_actions': [
+                        'Wait 1 to 5 minutes and re-run Test the Redirect.',
+                        'Re-apply Sovereign Lander in Actions -> Tab 3 (or click Force SSL on CapRover App 2) if HTTPS stays unavailable.',
+                    ],
+                    'technical_detail': tech_detail,
+                }
+            else:
+                diag = {
+                    'code': 'ssl_pending',
+                    'severity': 'warning',
+                    'headline': f'SSL Pending: HTTP Responds ({f_status}), HTTPS Failed',
+                    'cause': (
+                        f'http://{clean}/ succeeded (HTTP {f_status} -> {f_host or f_url}), whereas https://{clean}/ failed ({https_err}). '
+                        'Visitors typing https:// or hitting HSTS will receive a browser SSL error.'
+                    ),
+                    'recommended_actions': [
+                        'Wait for SSL provisioning if the domain was just switched and re-run Test the Redirect.',
+                        'Or apply Sovereign Lander (VPS, White-Label) in Actions -> Tab 3 for managed Let\'s Encrypt HTTPS.',
+                    ],
+                    'technical_detail': tech_detail,
+                }
+
+        return _resp_payload(
+            ok=False, verdict=verdict, chain=http_probe['chain'],
+            final_url=f_url, final_status=f_status, final_host=f_host,
+            match=False, https_ok=False, http_ok=True,
+            error=https_err, warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning),
+            diagnosis=diag,
+        )
+
+    # Priority 7: HTTPS failed AND HTTP responded with 404 / mismatch / 5xx / no_lander
+    if http_probe['responded']:
+        f_url = http_probe['final_url']
+        f_status = http_probe['final_status']
+        f_host = http_eval['final_host']
+        https_err = https_probe.get('error') or https_probe.get('raw_error') or 'HTTPS failed'
+        if lander == 'none':
+            verdict = 'no_lander'
+            code = 'no_lander'
+            headline = f'No Sales Page (none): HTTP {f_status}, HTTPS Failed'
+            cause = f'No Sales Page configured; http://{clean}/ returned HTTP {f_status} while https://{clean}/ failed ({https_err}).'
+        elif http_eval['match'] and f_status == 404:
+            verdict = 'dead_page'
+            code = 'dead_page'
+            headline = f'DEAD PAGE (HTTP 404) & HTTPS Failed: {f_host or clean}'
+            cause = f'https://{clean}/ failed ({https_err}), and http://{clean}/ landed on HTTP 404 Not Found at {f_url}.'
+        else:
+            verdict = 'mismatch'
+            code = 'mismatch'
+            headline = f'MISMATCH on HTTP ({f_host or f_url}) & HTTPS Failed'
+            cause = f'https://{clean}/ failed ({https_err}), and http://{clean}/ landed on {f_url} instead of {expected_url or lander}.'
+        diag = {
+            'code': code,
+            'severity': 'error',
+            'headline': headline,
+            'cause': cause,
+            'recommended_actions': [
+                'Review the active DNS records in Actions -> Tab 1 and re-apply a Sales Page in Actions -> Tab 3.',
+            ],
+            'technical_detail': tech_detail,
+        }
+        return _resp_payload(
+            ok=False, verdict=verdict, chain=http_probe['chain'],
+            final_url=f_url, final_status=f_status, final_host=f_host,
+            match=False, https_ok=False, http_ok=False,
+            error=https_err, warning=_merge_warnings(spaceship_ssl_warning, non_sp_warning),
+            diagnosis=diag,
+        )
+
+    # Priority 8: Both HTTPS and HTTP failed with zero HTTP responses
+    comb_err = https_probe.get('error') or http_probe.get('error') or 'Connection failed on both HTTPS and HTTP'
+    if (
+        https_probe['is_edge_disconnect']
+        or http_probe['is_edge_disconnect']
+        or https_probe['is_ssl_error']
+        or spaceship_ssl_warning
+    ):
+        diag_code = 'edge_rejected'
+        diag_headline = 'Edge Rejected TLS/HTTP Handshake on Both HTTPS and HTTP'
+        diag_cause = (
+            spaceship_ssl_warning
+            or f'The destination edge server closed the connection or rejected TLS on both https://{clean}/ and http://{clean}/ ({comb_err}).'
+        )
+        diag_actions = [
+            'If using Spaceship SellerHub, status "onSale" alone is not enough: verify that the "For Sale Page" toggle is ON in the Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only controllable via the SellerHub UI or Spaceship MCP marketplace_listing_update with OAuth) before enabling Spaceship URL forwarding.',
+            'Or switch to Sovereign Lander (VPS, White-Label) (0% commission) in Actions -> Tab 3 as a 100% automatic HTTPS alternative served directly from your VPS.',
+        ]
+    elif https_probe['is_timeout'] or http_probe['is_timeout']:
+        diag_code = 'probe_timeout'
+        diag_headline = f'Connection Timed Out on Both HTTPS and HTTP for {clean}'
+        diag_cause = f'Neither https://{clean}/ nor http://{clean}/ answered within the probe timeout ({comb_err}).'
+        diag_actions = [
+            'Confirm the target IP in Actions -> Tab 1 (DNS Zone) is reachable.',
+            'Wait briefly and re-run Test the Redirect.',
+        ]
+    else:
+        diag_code = 'probe_error'
+        diag_headline = f'HTTPS and HTTP Probes Failed for {clean}'
+        diag_cause = f'Both https://{clean}/ and http://{clean}/ failed to establish a working connection ({comb_err}).'
+        diag_actions = [
+            'Check the apex A/CNAME records in Actions -> Tab 1 and re-apply the Sales Page in Tab 3.',
+        ]
+
+    diag = {
+        'code': diag_code,
+        'severity': 'error',
+        'headline': diag_headline,
+        'cause': diag_cause,
+        'recommended_actions': diag_actions,
+        'technical_detail': tech_detail,
+    }
+    return _resp_payload(
+        ok=False, verdict='error', chain=[], final_url='', final_status=0,
+        final_host='', match=None, https_ok=False, http_ok=False,
+        error=comb_err, warning=spaceship_ssl_warning, diagnosis=diag,
+    )
 

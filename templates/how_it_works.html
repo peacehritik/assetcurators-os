@@ -1312,6 +1312,14 @@ REDIRECT_TRUST_PROXY=1
 SECRET_KEY=&lt;identical-to-container-1&gt;</code></pre>
                     </div>
                 </div>
+
+                <div class="panel-item" style="margin-top:14px;">
+                    <h3>CapRover v2 (Sovereign SSL) Connector</h3>
+                    <ul class="step-list">
+                        <li><strong>Settings card:</strong> configure the native connector with <span class="inline-code">CAPROVER_URL</span>, <span class="inline-code">CAPROVER_PASSWORD</span> (secret, stored as <span class="inline-code">enc:v3:</span> in <span class="inline-code">app_settings</span>) and <span class="inline-code">CAPROVER_LANDER_APP</span> (default <span class="inline-code">domain-lander-engine</span>). No new HTTP route: the existing <span class="inline-code">/api/settings/config</span> and <span class="inline-code">POST /api/settings/probe/caprover</span> endpoints are reused.</li>
+                        <li><strong>Automatic lifecycle:</strong> when a <span class="inline-code">sovereign</span> lander is activated and the DNS records are pushed, the CRM attaches <span class="inline-code">domain</span> + <span class="inline-code">www.domain</span> to the CapRover app and enables Let's Encrypt SSL through the CapRover v2 API. Tab 3 <span class="inline-code">steps[]</span> reports <span class="inline-code">caprover_attach</span>, <span class="inline-code">caprover_ssl</span> and <span class="inline-code">caprover_detach</span>; an <span class="inline-code">ssl_pending</span> status is shown as an amber notice until DNS propagates. Leaving <span class="inline-code">sovereign</span> detaches both custom domains.</li>
+                    </ul>
+                </div>
             </div>
 
             <div id="config-precedence" class="card searchable-block">
@@ -1700,11 +1708,60 @@ TXT @ "${UNSTOPPABLE_VERIFY_TXT_VALUE}"</code></pre>
                     <div class="panel-item">
                         <h3>Unstoppable External Flow (<span class="inline-code">ud_sync</span>) &amp; LTO</h3>
                         <ul class="step-list">
-                            <li><strong>Unstoppable External (3% fee, no transfer):</strong> Pushes <span class="inline-code">UNSTOPPABLE_VERIFY_TXT_VALUE</span> via the authoritative DNS provider (<span class="inline-code">_resolve_txt_push_route</span>), creates the listing via <span class="inline-code">ud_listing_create</span>, and mirrors state in <span class="inline-code">ud_sync</span>.</li>
+                            <li><strong>Unstoppable External (3% fee, no transfer):</strong> Pushes <span class="inline-code">UNSTOPPABLE_VERIFY_TXT_VALUE</span> via the authoritative DNS provider (<span class="inline-code">_resolve_txt_push_route</span>), creates the listing via <span class="inline-code">ud_listing_create</span>, and mirrors state in <span class="inline-code">ud_sync</span>. The Unstoppable verification TXT record must remain permanent - switching nameservers to an external marketplace risks disabling the Unstoppable listing.</li>
                             <li>If <span class="inline-code">UNSTOPPABLE_VERIFY_TXT_VALUE</span> is not configured, the CRM creates a lazy listing and returns an explicit <span class="inline-code">manual</span> TXT instruction.</li>
                             <li><strong>Lease-to-Own (LTO):</strong> Supported for 2 to 60 months on <strong>Afternic v3</strong> and <strong>Dynadot v2</strong> from the Inspect modal without console steps.</li>
                         </ul>
                     </div>
+                </div>
+
+                <div class="table-wrap" style="margin-top:16px;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Marketplace / Lander</th>
+                                <th scope="col">Official Commission Structure</th>
+                                <th scope="col">Operational Rules &amp; Limitations</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>Sovereign Lander (VPS, White-Label)</strong></td>
+                                <td>0% commission</td>
+                                <td>100% automatic HTTPS via CapRover Let's Encrypt SSL; zero third-party marketplace fee.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Unstoppable Domains</strong></td>
+                                <td>3% commission</td>
+                                <td>External no-transfer listings require a permanent verification TXT record; switching NS to another marketplace risks disabling the Unstoppable listing.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Spaceship SellerHub</strong></td>
+                                <td>10% standard SellerHub commission (SafePay 3%)</td>
+                                <td>Status <span class="inline-code">'onSale'</span> alone is not enough - verify that the <strong>"For Sale Page"</strong> toggle is ON in the Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only controllable via the SellerHub UI or Spaceship MCP <span class="inline-code">marketplace_listing_update</span> with OAuth).</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Atom</strong></td>
+                                <td>7.5% Standard / 25-30% Premium commission</td>
+                                <td>Premium listings require Atom nameservers (<span class="inline-code">ns1.atom.com</span>, <span class="inline-code">ns2.atom.com</span>) and a <strong>30-day manual removal notice</strong> on the Atom dashboard.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Dynadot</strong></td>
+                                <td>10% commission</td>
+                                <td>Aftermarket v2 listing and optional LTO synced with HMAC-SHA256 signing.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Sedo</strong></td>
+                                <td>10% with Sedo NS / 15% Buy Now commission</td>
+                                <td>Supports TXT verification or <span class="inline-code">ns1/ns2.sedoparking.com</span> NS lander.</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Afternic (GoDaddy, Oct 29, 2026)</strong></td>
+                                <td>15% Basic / 20% Boost with GoDaddy Aftermarket NS vs 25% Basic / 30% Boost without NS</td>
+                                <td>$15 minimum fee; 5% Custom Checkout Links; LTO discount -5/-10/-15 pts depending on term.</td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
@@ -1770,7 +1827,7 @@ TXT @ "${UNSTOPPABLE_VERIFY_TXT_VALUE}"</code></pre>
                 <div class="callout-box callout-emerald" style="margin-top:0;">
                     <div>
                         <strong>Universal Delist Engine (<span class="inline-code">_cascade_delist_everywhere</span>):</strong><br>
-                        When a domain is marked <em>Sold</em>, <em>Deleted</em>, or <em>Expired</em> (after double RDAP confirmation), the CRM calls all <strong>6 Marketplaces + PurelyMail</strong> to remove listings and clean all 7 mirror tables (<span class="inline-code">afternic_sync</span>, <span class="inline-code">sellerhub_sync</span>, <span class="inline-code">atom_sync</span>, <span class="inline-code">sedo_sync</span>, <span class="inline-code">dynadot_sync</span>, <span class="inline-code">ud_sync</span>, <span class="inline-code">purelymail_sync</span>). Transport/auth failures (HTTP 401/403/408/429/5xx) are fail-closed so local sync rows are never wiped prematurely.
+                        When a domain is marked <em>Sold</em>, <em>Deleted</em>, or <em>Expired</em> (after double RDAP confirmation), the CRM calls all <strong>6 Marketplaces + PurelyMail</strong> to remove listings and clean all 7 mirror tables (<span class="inline-code">afternic_sync</span>, <span class="inline-code">sellerhub_sync</span>, <span class="inline-code">atom_sync</span>, <span class="inline-code">sedo_sync</span>, <span class="inline-code">dynadot_sync</span>, <span class="inline-code">ud_sync</span>, <span class="inline-code">purelymail_sync</span>). Transport/auth failures (HTTP 401/403/408/429/5xx) are fail-closed so local sync rows are never wiped prematurely. Atom Premium listings require a <strong>30-day manual removal notice</strong> on the Atom dashboard (classified <span class="inline-code">manual:</span> so local mirrors and tokens stay preserved; legacy API <span class="inline-code">"7 days notice"</span> responses are also recognized).
                     </div>
                 </div>
 
@@ -1890,10 +1947,11 @@ CNAME _dmarc                   dmarcroot.purelymail.com</code></pre>
 
                 <div class="grid-2">
                     <div class="panel-item">
-                        <h3>Strict Cloudflare Rule (0 Sales Landers on an Active Site)</h3>
+                        <h3>Strict Cloudflare Rule (0 DNS-Safe Landers on an Active Site)</h3>
                         <ul class="step-list">
-                            <li>An active Cloudflare website (real Cloudflare NS) never carries a Sales Lander of any kind, <span class="inline-code">sovereign</span> included: the CRM returns HTTP 403 <span class="inline-code">blocked_cloudflare</span>, the Tab 3 switcher is disabled, and the dashboard Marketplace column always renders <strong>Active Site (Cloudflare)</strong> (the old <span class="inline-code">lander !== "sovereign"</span> filter exception is removed).</li>
-                            <li><span class="inline-code">records_unlocked = 1</span> stays reserved for manual DNS edits in Tab 1 (DNS Records on the Active NS) and for Save &amp; Align 6 Marketplaces TXT verification - it never unlocks a Sales Lander on an active Cloudflare site.</li>
+                            <li>An active Cloudflare website (real Cloudflare NS) never carries a <span class="inline-code">dns_safe</span> Sales Lander of any kind, <span class="inline-code">sovereign</span> included: the CRM returns HTTP 403 <span class="inline-code">blocked_cloudflare</span>, and the dashboard Marketplace column displays <strong>Active Website (Cloudflare - NS Locked)</strong> or <strong>Active Website (Cloudflare - NS Unlocked)</strong>.</li>
+                            <li>Cloudflare domains default to <span class="inline-code">ns_locked = 1</span> on initial discovery. The operator can explicitly unlock nameservers (<span class="inline-code">ns_locked = 0</span>) with confirmation (or a <span class="inline-code">HIGH_RISK</span> card in <span class="inline-code">/assistant</span>) to allow NS changes/restorations or <span class="inline-code">ns_takeover</span> away from Cloudflare, while <span class="inline-code">dns_safe</span> Sales Landers and Cloudflare DNS <span class="inline-code">NS</span> record writes remain strictly blocked (403).</li>
+                            <li><span class="inline-code">records_unlocked = 1</span> stays reserved for manual DNS edits in Tab 1 (DNS Records on the Active NS) and for Save &amp; Align 6 Marketplaces TXT verification - it never unlocks a <span class="inline-code">dns_safe</span> Sales Lander on an active Cloudflare site.</li>
                         </ul>
                     </div>
                     <div class="panel-item">
@@ -1901,7 +1959,7 @@ CNAME _dmarc                   dmarcroot.purelymail.com</code></pre>
                         <ul class="step-list">
                             <li><strong><span class="inline-code">dns_safe</span> (Redirect / Keep NS, default):</strong> the Sales Lander is applied through DNS records or registrar forwarding on the active nameservers - the zone stays intact (PurelyMail Catch-All + the 6 marketplace TXT records keep working). Shown explicitly as <span class="inline-code">Afternic (301 Redirect - Keep NS)</span>, <span class="inline-code">Sedo (301 Redirect - Keep NS)</span>, <span class="inline-code">Atom (301 Redirect - Keep NS)</span>, <span class="inline-code">Spaceship SellerHub (DNS A-Records - Keep NS)</span>, or <span class="inline-code">Sovereign Lander (VPS DNS - Keep NS)</span>.</li>
                             <li><strong><span class="inline-code">ns_takeover</span> (NS Lander, opt-in <span class="inline-code">allow_ns_change: true</span>):</strong> switches nameservers to the official marketplace NS preset (Afternic, Atom, Sedo, Spaceship) and stores <span class="inline-code">base_nameservers</span> for 1-click <strong>Restore Original NS</strong> in Tab 3. Displayed as <span class="inline-code">Afternic (NS Lander - Catch-All OFF)</span>, <span class="inline-code">Atom (NS Lander - Catch-All OFF)</span>, or <span class="inline-code">Sedo (NS Lander - Catch-All OFF)</span>.</li>
-                            <li><strong>Guards &amp; Catch-All impact:</strong> rejected on Cloudflare or <span class="inline-code">ns_locked = 1</span> (403) and on cross-registrar Dynadot/Unstoppable NS (400). Switching to marketplace NS sets <span class="inline-code">catchall_status = Disabled</span> and emits <span class="inline-code">catchall_disabled_warning</span> (PurelyMail Catch-All and registrar TXT records are suspended until <span class="inline-code">base_nameservers</span> are restored). In <span class="inline-code">/assistant</span>, <span class="inline-code">manage_domain_nameservers(marketplace_preset=...)</span>, <span class="inline-code">switch_https_lander(strategy="ns_takeover")</span>, and <span class="inline-code">restore_base_nameservers</span> always require the <span class="inline-code">HIGH_RISK</span> confirmation card.</li>
+                            <li><strong>Guards &amp; Catch-All impact:</strong> <span class="inline-code">dns_safe</span> is rejected on Cloudflare (403) regardless of <span class="inline-code">ns_locked</span>. <span class="inline-code">ns_takeover</span> is rejected when <span class="inline-code">ns_locked = 1</span> (403) and on cross-registrar Dynadot/Unstoppable NS (400), and is allowed on Cloudflare only after the operator unlocks <span class="inline-code">ns_locked = 0</span> with <span class="inline-code">allow_ns_change: true</span>. Switching to marketplace NS sets <span class="inline-code">catchall_status = Disabled</span> and emits <span class="inline-code">catchall_disabled_warning</span> (PurelyMail Catch-All and registrar TXT records are suspended until <span class="inline-code">base_nameservers</span> are restored). If the domain has an active external Unstoppable listing, <span class="inline-code">ns_takeover</span> also warns that the Unstoppable verification TXT record must remain permanent and switching NS to an external marketplace risks disabling the Unstoppable listing. In <span class="inline-code">/assistant</span>, <span class="inline-code">manage_domain_nameservers(marketplace_preset=...)</span>, <span class="inline-code">switch_https_lander(strategy="ns_takeover")</span>, <span class="inline-code">restore_base_nameservers</span>, and unlocking <span class="inline-code">ns_locked = 0</span> on Cloudflare always require the <span class="inline-code">HIGH_RISK</span> confirmation card.</li>
                         </ul>
                     </div>
                     <div class="panel-item">
@@ -1923,6 +1981,15 @@ CNAME _dmarc                   dmarcroot.purelymail.com</code></pre>
                     </div>
                 </div>
 
+                <div class="panel-item" style="margin-bottom:14px;">
+                    <h3>Parking / Foreign NS Auto-Heal (6 Registrars)</h3>
+                    <ul class="step-list">
+                        <li><strong>Detect before write:</strong> in <span class="inline-code">dns_safe</span> mode, before Phase 1 and Phase 2, the engine checks the live nameservers of every domain. Parking NS (marketplace / parking presets) or foreign-registrar NS are auto-healed back to the registrar default across the 6 registrars (GoDaddy, Spaceship, Unstoppable, Porkbun, Namecheap, Dynadot) when <span class="inline-code">ns_locked = 0</span>, then the DNS plan is applied on the registrar route.</li>
+                        <li><strong>Fail Loud when locked or unknown:</strong> <span class="inline-code">ns_locked = 1</span> returns HTTP 403 <span class="inline-code">blocked_ns_locked</span> with <span class="inline-code">ns_autoheal_guard</span> and zero API writes. When <span class="inline-code">base_nameservers</span> is missing on a registrar without a native reset (all except Unstoppable <span class="inline-code">ud_dns_nameservers_set_default</span>), the result is an honest <span class="inline-code">manual_required</span> with no silent rewrite.</li>
+                        <li><strong>Tab 3 feedback:</strong> the structured <span class="inline-code">steps[]</span> surfaces <span class="inline-code">restore_base_ns</span>, <span class="inline-code">ud_default_ns_autoheal</span>, <span class="inline-code">base_ns_saved</span> and <span class="inline-code">ns_autoheal_guard</span>, together with the CapRover Sovereign SSL steps.</li>
+                    </ul>
+                </div>
+
                 <div class="table-wrap">
                     <table class="data-table">
                         <thead>
@@ -1936,7 +2003,7 @@ CNAME _dmarc                   dmarcroot.purelymail.com</code></pre>
                             <tr>
                                 <td><strong>Spaceship</strong> (registrar NS)</td>
                                 <td>SellerHub</td>
-                                <td><strong>API Native (Live SSL SellerHub):</strong> pushes <span class="inline-code">A @</span> (<span class="inline-code">A_RECORD_SPACESHIP</span>) and <span class="inline-code">CNAME www</span> in anti-NXDOMAIN order (add new records before cleanup).</td>
+                                <td><strong>API Native (Live SSL SellerHub - 10% standard SellerHub commission (SafePay 3%)):</strong> pushes <span class="inline-code">A @</span> (<span class="inline-code">A_RECORD_SPACESHIP</span>) and <span class="inline-code">CNAME www</span> in anti-NXDOMAIN order (add new records before cleanup). Status <span class="inline-code">'onSale'</span> alone is not enough - verify that the <strong>"For Sale Page"</strong> toggle is ON in the Spaceship SellerHub UI (not exposed by Spaceship public REST v1 API; only controllable via the SellerHub UI or Spaceship MCP <span class="inline-code">marketplace_listing_update</span> with OAuth), or use <strong>Sovereign Lander (VPS, White-Label)</strong> (0% commission) as a 100% automatic HTTPS alternative.</td>
                             </tr>
                             <tr>
                                 <td><strong>Spaceship</strong> (registrar NS)</td>
@@ -1985,7 +2052,7 @@ CNAME _dmarc                   dmarcroot.purelymail.com</code></pre>
                 </div>
 
                 <ul class="step-list">
-                    <li><strong><span class="inline-code">ns_locked = 1</span>:</strong> Keeps active nameservers untouched and routes DNS changes through the live authoritative DNS provider (Cloudflare API or matching registrar adapter).</li>
+                    <li><strong><span class="inline-code">ns_locked = 1</span> (default on Cloudflare first discovery):</strong> Keeps active nameservers untouched and routes DNS changes through the live authoritative DNS provider (Cloudflare API or matching registrar adapter). Operators can toggle <span class="inline-code">ns_locked = 0</span> on Cloudflare domains with explicit confirmation to allow NS changes/restorations or <span class="inline-code">ns_takeover</span>, while <span class="inline-code">dns_safe</span> Sales Landers and Cloudflare <span class="inline-code">NS</span> DNS records stay blocked (403).</li>
                     <li><strong><span class="inline-code">records_unlocked = 1</span>:</strong> Permits pushing verification TXTs, PurelyMail DNS, and web lander records on the active zone without altering nameservers.</li>
                     <li><strong>Closed Cleanup Whitelist (<span class="inline-code">_WEB_LANDER_TYPES</span>):</strong> Lander cleanup only removes <span class="inline-code">A</span>, <span class="inline-code">CNAME</span>, <span class="inline-code">URL</span>, <span class="inline-code">URL301</span>, <span class="inline-code">REDIRECT_301</span>, and <span class="inline-code">FRAME</span> records. <span class="inline-code">MX</span>, <span class="inline-code">TXT</span>, <span class="inline-code">NS</span>, <span class="inline-code">SRV</span>, <span class="inline-code">SPF</span>, <span class="inline-code">DKIM</span>, and <span class="inline-code">DMARC</span> records are never deleted by lander switching.</li>
                 </ul>
@@ -3015,8 +3082,8 @@ manage_purelymail_users, set_lander_bulk</code></pre>
                         'NS_TAKEOVER_PRESETS + _is_ud_tld_supported()'
                     ],
                     security: [
-                        'Active Cloudflare website -> HTTP 403 blocked_cloudflare (sovereign included, zero writes).',
-                        'ns_takeover without allow_ns_change=true -> 400; on ns_locked=1 -> 403 blocked_ns_locked.'
+                        'Active Cloudflare website in dns_safe mode -> HTTP 403 blocked_cloudflare (sovereign included, zero writes).',
+                        'ns_takeover without allow_ns_change=true -> 400; on ns_locked=1 -> 403 blocked_ns_locked (or blocked_cloudflare when CF NS locked).'
                     ],
                     failLoud: 'Unsupported Unstoppable TLDs (such as .si) return HTTP 422 blocked_unsupported_tld; Atom Premium without ns_takeover returns HTTP 409 blocked_atom_premium_ns_required.'
                 },

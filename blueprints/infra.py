@@ -71,7 +71,7 @@ def api_cloudflare_sync():
         cursor = conn.cursor()
         updated, details = [], []
         rows = cursor.execute(
-            'SELECT id, domain_name, dns_provider, dns_configured FROM domains').fetchall()
+            'SELECT id, domain_name, dns_provider, dns_configured, ns_locked FROM domains').fetchall()
         for row in rows:
             name = (row['domain_name'] or '').lower()
             z = raw_zones.get(name)
@@ -84,14 +84,19 @@ def api_cloudflare_sync():
                     ns = CLOUDFLARE.zone_dns_settings(z['id']).get('nameservers') or []
                 except Exception:
                     pass
-            cursor.execute("UPDATE domains SET dns_provider='Cloudflare', dns_configured=1, "
-                           "ns_locked=1, current_nameservers=? WHERE id=?", (','.join(ns), row['id']))
+            was_cf = ((row['dns_provider'] or '').strip().lower() == 'cloudflare')
+            if not was_cf:
+                cursor.execute("UPDATE domains SET dns_provider='Cloudflare', dns_configured=1, "
+                               "ns_locked=1, current_nameservers=? WHERE id=?", (','.join(ns), row['id']))
+            else:
+                cursor.execute("UPDATE domains SET dns_provider='Cloudflare', dns_configured=1, "
+                               "current_nameservers=? WHERE id=?", (','.join(ns), row['id']))
             updated.append(name)
             details.append({'domain': name, 'status': z.get('status'), 'nameservers': ns,
-                            'changed': (row['dns_provider'] or '').lower() != 'cloudflare'})
+                            'changed': not was_cf})
         conn.commit()
         return jsonify({'success': True, 'updated': len(updated), 'domains': details,
-                        'message': f'{len(updated)} CRM domain(s) marked Cloudflare (green dot) — NS locked'})
+                        'message': f'{len(updated)} CRM domain(s) marked Cloudflare (green dot)'})
     except Exception as e:
         try:
             conn.rollback()

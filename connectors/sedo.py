@@ -22,6 +22,26 @@ from typing import Dict, List, Any, Optional
 import requests
 
 
+def _sanitize_error_text(text: Any) -> str:
+    """Masks sensitive query-param secrets in exception/error strings."""
+    if text is None:
+        return ""
+    t = text if isinstance(text, str) else str(text)
+    if not t:
+        return t
+    t = re.sub(r'(?i)\bsignkey=[^&\s"\']+', 'signkey=***', t)
+    t = re.sub(r'(?i)\bpassword=[^&\s"\']+', 'password=***', t)
+    t = re.sub(r'(?i)\bapi_token=[^&\s"\']+', 'api_token=***', t)
+    if re.search(r'(?i)\bapi_token=', t):
+        t = re.sub(r'(?i)(?<![A-Za-z0-9_])user_id=[^&\s"\']+', 'user_id=***', t)
+    t = re.sub(r'(?i)\bapikey=[^&\s"\']+', 'apikey=***', t)
+    t = re.sub(r'(?i)\bapi_key=[^&\s"\']+', 'api_key=***', t)
+    t = re.sub(r'(?i)\bsecret=[^&\s"\']+', 'secret=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])token=[^&\s"\']+', 'token=***', t)
+    t = re.sub(r'(?i)(?<![A-Za-z0-9_])key=[^&\s"\']+', 'key=***', t)
+    return t
+
+
 class SedoClient:
     BASE_URL = "https://api.sedo.com/api/v1/"
 
@@ -95,7 +115,7 @@ class SedoClient:
             res = None
             for attempt in range(4):
                 try:
-                    res = self._call("DomainList", {"startfrom": start, "results": size}, timeout=30)
+                    res = self._call("DomainList", {"startfrom": start, "results": size}, timeout=45)
                     break
                 except RuntimeError as e:
                     # 'no data' with nothing collected yet = empty portfolio
@@ -156,7 +176,7 @@ class SedoClient:
             "domain_status": _g("domainstatus") or _g("status"),
         }
 
-    def _call(self, action: str, extra_params: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
+    def _call(self, action: str, extra_params: Dict[str, Any], timeout: int = 45) -> Dict[str, Any]:
         if not self.is_configured():
             raise RuntimeError("Sedo API credentials not configured in .env")
         url = os.environ.get("SEDO_API_BASE", "").strip() or self.BASE_URL
@@ -168,9 +188,29 @@ class SedoClient:
             "output_method": "xml"
         }
         params.update(extra_params)
-        resp = requests.get(f"{url.rstrip('/')}/{action}", params=params, timeout=timeout)
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = requests.get(f"{url.rstrip('/')}/{action}", params=params, timeout=timeout)
+                break
+            except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as e:
+                if attempt == 0:
+                    if os.environ.get("CRM_TEST_MODE") != "1":
+                        time.sleep(2.0)
+                    continue
+                sanitized = _sanitize_error_text(e)
+                try:
+                    raise type(e)(sanitized) from None
+                except TypeError:
+                    raise requests.exceptions.RequestException(sanitized) from None
+            except requests.exceptions.RequestException as e:
+                sanitized = _sanitize_error_text(e)
+                try:
+                    raise type(e)(sanitized) from None
+                except TypeError:
+                    raise requests.exceptions.RequestException(sanitized) from None
         if resp.status_code >= 400:
-            raise RuntimeError(f"Sedo HTTP {resp.status_code}: {resp.text[:200]}")
+            raise RuntimeError(f"Sedo HTTP {resp.status_code}: {_sanitize_error_text(resp.text[:200])}")
         text = (resp.text or "").strip()
         if "<SEDOFAULT" in text.upper() or "<FAULTSTRING>" in text.upper():
             try:
@@ -179,7 +219,7 @@ class SedoClient:
                 msg = fault.text if fault is not None and fault.text else text[:200]
             except Exception:
                 msg = text[:200]
-            raise RuntimeError(f"Sedo API fault: {msg}")
+            raise RuntimeError(f"Sedo API fault: {_sanitize_error_text(msg)}")
         return {"raw": text, "detail": "OK"}
 
     @staticmethod
@@ -211,11 +251,17 @@ class SedoClient:
             res = self._check_sedo_status(self._call("DomainInsert", params))
         except RuntimeError as e:
             # Authentication errors / missing credentials / HTTP 5xx /
-            # network failures must NOT trigger a DomainEdit retry: re-raise.
+            # parameter/TLD/network errors must NOT trigger DomainEdit fallback: re-raise.
             err_l = str(e).lower()
-            if any(s in err_l for s in ("http 401", "http 403", "http 5", "not configured", "authentication", "login")):
+            if any(s in err_l for s in (
+                "http 401", "http 403", "http 5", "not configured", "authentication", "login",
+                "e3101", "e3110", "tld", "extension", "invalid", "format", "not supported", "not allowed",
+            )):
                 raise
-            res = self._check_sedo_status(self._call("DomainEdit", params))
+            try:
+                res = self._check_sedo_status(self._call("DomainEdit", params))
+            except RuntimeError as e2:
+                raise RuntimeError(f"Sedo DomainInsert failed ({str(e)[:120]}); DomainEdit failed ({str(e2)[:120]})") from None
         return res
 
     _MARKET_LANG_MAP = {

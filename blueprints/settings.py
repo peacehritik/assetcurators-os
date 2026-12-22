@@ -28,7 +28,7 @@ import time
 # an external HTTP call (api.ipify.org + 2 fallbacks) on EVERY Settings
 # tab load (measured: 5.1 s per live request vs 9 ms cached).
 _NAMECHEAP_ADAPTER = None
-from app import AFTERNIC, ATOM, CLOUDFLARE, CUSTOM_MAIL, DATA_DIR, DB_PATH, DNRATER, HUB_DYNADOT, PURELYMAIL, SEDO, SELLERHUB, TYPESAFE, _APP_DIR, _MARKETPLACE_KEYS, _MAINTENANCE, _QUIESCING, _RESTORE_LOCK, _active_jobs_snapshot, _cloudflare_locked, _get_active_mail_transport, _get_custom_txts, _get_financial_defaults, _get_txt_overview, _inflight_mutations, _marketplace_txt, _refresh_env_secret_values, _resolve_txt_push_route, _save_custom_txts, _staging_consume, _staging_get, _staging_register, _tg_credentials, _validate_price_invariant, _validate_probe_base_url, _ensure_schema, app, audit_dns, get_app_table_count, get_db, row_to_dict, restore_feature_enabled, run_db_restore, telegram_configured
+from app import AFTERNIC, ATOM, CAPROVER, CLOUDFLARE, CUSTOM_MAIL, DATA_DIR, DB_PATH, DNRATER, HUB_DYNADOT, PURELYMAIL, SEDO, SELLERHUB, TYPESAFE, _APP_DIR, _MARKETPLACE_KEYS, _MAINTENANCE, _QUIESCING, _RESTORE_LOCK, _active_jobs_snapshot, _cloudflare_locked, _get_active_mail_transport, _get_custom_txts, _get_financial_defaults, _get_txt_overview, _inflight_mutations, _marketplace_txt, _refresh_env_secret_values, _resolve_txt_push_route, _save_custom_txts, _staging_consume, _staging_get, _staging_register, _tg_credentials, _validate_price_invariant, _validate_probe_base_url, _ensure_schema, app, audit_dns, get_app_table_count, get_db, row_to_dict, restore_feature_enabled, run_db_restore, telegram_configured
 import app as _crm_module  # module-level globals (_QUIESCING, ...)
 import services.db_registry as DB_REGISTRY
 import services.db_restore as DB_RESTORE
@@ -245,6 +245,10 @@ def api_settings_overview():
     # DNRater valuation (on-demand, 30 coins/lookup): state from the local
     # configuration ONLY - zero network / zero coin (never calls /appraise).
     apis['dnrater'] = {'status': 'configured' if DNRATER.is_configured() else 'not_configured'}
+    apis['caprover'] = CAPROVER.probe() if do_probe else {
+        'status': 'configured' if CAPROVER.is_configured() else 'not_configured',
+        'app_name': CAPROVER.lander_app,
+    }
 
     # 5. TXT masquees
     def mask_txt(val):
@@ -412,6 +416,8 @@ def api_settings_probe_single(connector):
             res = CLOUDFLARE.check_api_status()
         elif clean_k == 'purelymail':
             res = PURELYMAIL.check_api_status()
+        elif clean_k == 'caprover':
+            res = CAPROVER.probe()
         elif clean_k == 'custom_mail':
             # Custom mail transport probe (SMTP + IMAP) -
             # CustomMailClient.test_connection(): connect + ehlo/starttls + login,

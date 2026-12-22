@@ -8,7 +8,7 @@ from datetime import date
 from registrars import RegistrarManager, UnstoppableOutsideAccountError
 from sedo import SedoClient
 import re
-from app import AFTERNIC, ATOM, CLOUDFLARE, DNS_PRESETS, HUB_DYNADOT, MARKETPLACE_DISPLAY, MARKETPLACE_KEYS, MARKET_PLATFORMS, MARKET_SOURCES, SEDO, SELLERHUB, UD_MARKET, _build_sedo_offer_url, _cloudflare_locked, _get_financial_defaults, _get_sedo_campaign_id, _hub_active_base, _hub_response, _hub_row, _job_start, _JobRejectedError, _job_rejected_response, _live_ns, _marketplace_txt, _mirror_sedo_domain, _mirror_unstoppable_domain, _omni_alignment_fingerprint, _omni_list_single_domain, _parking_marketplace, _push_ns, _restore_to_base_ns, _run_fix_price_drift, _run_omni_alignment, _run_omni_bulk_list, app, audit_dns, get_db, normalize_domain_name, notify_dns_event, row_to_dict, send_error_alert
+from app import AFTERNIC, ATOM, CLOUDFLARE, DNS_PRESETS, HUB_DYNADOT, MARKETPLACE_DISPLAY, MARKETPLACE_KEYS, MARKET_PLATFORMS, MARKET_SOURCES, SEDO, SELLERHUB, UD_MARKET, _build_sedo_offer_url, _cloudflare_locked, _get_financial_defaults, _get_sedo_campaign_id, _hub_active_base, _hub_response, _hub_row, _job_start, _JobRejectedError, _job_rejected_response, _live_ns, _marketplace_txt, _mirror_dynadot_domain, _mirror_sedo_domain, _mirror_unstoppable_domain, _omni_alignment_fingerprint, _omni_list_single_domain, _parking_marketplace, _push_ns, _restore_to_base_ns, _run_fix_price_drift, _run_omni_alignment, _run_omni_bulk_list, app, audit_dns, get_db, normalize_domain_name, notify_dns_event, row_to_dict, send_error_alert
 
 bp = Blueprint('marketplaces', __name__)
 
@@ -1088,24 +1088,52 @@ def api_hub_sedo_push_one():
 
 @bp.route('/api/hub/dynadot/price', methods=['POST'])
 def api_hub_dynadot_price():
-    """Sets the Buy Now + Min Offer price on Dynadot (dynadot_v2.set_listing_price, USD -> cents)."""
+    """Sets the Buy Now + Min Offer price on Dynadot (API3 set_for_sale for native, v2 for external)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     buy_now = data.get('buy_now_price')
     if not domain_id or buy_now is None:
         return jsonify({'success': False, 'error': 'domain_id + buy_now_price required'}), 400
-    if not HUB_DYNADOT.is_configured():
-        return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
     conn = get_db()
     try:
-        d = conn.execute("SELECT domain_name FROM domains WHERE id=?", (domain_id,)).fetchone()
+        d = conn.execute("SELECT domain_name, registrar FROM domains WHERE id=?", (domain_id,)).fetchone()
         if not d:
             return jsonify({'success': False, 'error': 'Domain not found'}), 404
         name = d['domain_name'].lower()
         min_offer = data.get('min_offer_price')
+        is_native = (d['registrar'] or '').strip().lower() == 'dynadot'
+        if is_native:
+            adapter = RegistrarManager.get_adapter('Dynadot')
+            if not adapter.is_configured() or not hasattr(adapter, 'set_for_sale'):
+                return jsonify({'success': False, 'error': 'Dynadot API3 not configured'}), 400
+            try:
+                r = adapter.set_for_sale(
+                    name,
+                    float(buy_now),
+                    min_offer_price=float(min_offer) if min_offer not in (None, '') else None,
+                )
+                _mirror_dynadot_domain(conn.cursor(), domain_id, name, {
+                    'for_sale_type': 'Buy Now',
+                    'price': str(float(buy_now)),
+                    'min_offer_price': float(min_offer) if min_offer not in (None, '') else None,
+                    'verify_status': 'verified',
+                })
+                conn.commit()
+            except Exception as e:
+                return jsonify({'success': False, 'error': str(e)[:200]}), 500
+            return jsonify({'success': True, 'domain': name, 'native': True, 'raw': r,
+                            'message': f"Price {name} fixed at ${buy_now} on Dynadot (native API3)"})
+        if not HUB_DYNADOT.is_configured():
+            return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
         try:
             r = HUB_DYNADOT.set_listing_price(name, float(buy_now),
                                               min_offer_price=float(min_offer) if min_offer is not None else None)
+            _mirror_dynadot_domain(conn.cursor(), domain_id, name, {
+                'for_sale_type': 'Buy Now',
+                'price': str(float(buy_now)),
+                'min_offer_price': float(min_offer) if min_offer is not None else None,
+            })
+            conn.commit()
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)[:200]}), 500
         return jsonify({'success': True, 'domain': name, 'raw': r,
@@ -1116,19 +1144,22 @@ def api_hub_dynadot_price():
 
 @bp.route('/api/hub/dynadot/verify', methods=['POST'])
 def api_hub_dynadot_verify():
-    """Verifies the Dynadot TXT of a domain (verify_other_registrar_domains)."""
+    """Verifies the Dynadot TXT of an external domain (or reports native status)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     if not domain_id:
         return jsonify({'success': False, 'error': 'domain_id required'}), 400
-    if not HUB_DYNADOT.is_configured():
-        return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
     conn = get_db()
     try:
-        d = conn.execute("SELECT domain_name FROM domains WHERE id=?", (domain_id,)).fetchone()
+        d = conn.execute("SELECT domain_name, registrar FROM domains WHERE id=?", (domain_id,)).fetchone()
         if not d:
             return jsonify({'success': False, 'error': 'Domain not found'}), 404
         name = d['domain_name'].lower()
+        if (d['registrar'] or '').strip().lower() == 'dynadot':
+            return jsonify({'success': True, 'domain': name, 'native': True,
+                            'message': f"{name} is a native Dynadot domain (no Other-Registrar TXT verification required)"})
+        if not HUB_DYNADOT.is_configured():
+            return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
         try:
             r = HUB_DYNADOT.verify_other_registrar_domains([name])
         except Exception as e:
@@ -1141,29 +1172,39 @@ def api_hub_dynadot_verify():
 
 @bp.route('/api/hub/dynadot/delete', methods=['POST'])
 def api_hub_dynadot_delete():
-    """Removes a domain from the Dynadot other-registrar (delete_other_registrar_domain)."""
+    """Removes a domain from Dynadot marketplace (API3 disable_for_sale for native, v2 for external)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     if not domain_id:
         return jsonify({'success': False, 'error': 'domain_id required'}), 400
-    if not HUB_DYNADOT.is_configured():
-        return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
     conn = get_db()
     try:
-        d = conn.execute("SELECT domain_name FROM domains WHERE id=?", (domain_id,)).fetchone()
+        d = conn.execute("SELECT domain_name, registrar FROM domains WHERE id=?", (domain_id,)).fetchone()
         if not d:
             return jsonify({'success': False, 'error': 'Domain not found'}), 404
         name = d['domain_name'].lower()
-        try:
-            r = HUB_DYNADOT.delete_other_registrar_domain(name)
-        except Exception as e:
-            return jsonify({'success': False, 'error': str(e)[:200]}), 500
+        is_native = (d['registrar'] or '').strip().lower() == 'dynadot'
+        if is_native:
+            adapter = RegistrarManager.get_adapter('Dynadot')
+            if not adapter.is_configured() or not hasattr(adapter, 'disable_for_sale'):
+                return jsonify({'success': False, 'error': 'Dynadot API3 not configured'}), 400
+            try:
+                r = adapter.disable_for_sale(name)
+            except Exception as e:
+                return jsonify({'success': False, 'error': str(e)[:200]}), 500
+        else:
+            if not HUB_DYNADOT.is_configured():
+                return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
+            try:
+                r = HUB_DYNADOT.delete_other_registrar_domain(name)
+            except Exception as e:
+                return jsonify({'success': False, 'error': str(e)[:200]}), 500
         # Remote delete CONFIRMED -> honest local cleanup (dynadot_sync mirror +
         # marketplace_listings row + domains.marketplaces token).
         local = _mp_local_cleanup(conn, domain_id, name, 'dynadot')
         audit_dns(conn, domain_id, 'hub_dynadot_delete', 'Dynadot',
-                  {'domain': name, 'local_cleanup': local}, 'success')
-        return jsonify({'success': True, 'domain': name, 'raw': r, 'local_cleanup': local,
+                  {'domain': name, 'native': is_native, 'local_cleanup': local}, 'success')
+        return jsonify({'success': True, 'domain': name, 'native': is_native, 'raw': r, 'local_cleanup': local,
                         'message': f"{name} removed from Dynadot"})
     finally:
         conn.close()
@@ -1171,19 +1212,22 @@ def api_hub_dynadot_delete():
 
 @bp.route('/api/hub/dynadot/import', methods=['POST'])
 def api_hub_dynadot_import():
-    """Adds a domain to the Dynadot other-registrar (add_other_registrar_domains)."""
+    """Adds an external domain to the Dynadot other-registrar (or reports native status)."""
     data = request.json or {}
     domain_id = data.get('domain_id')
     if not domain_id:
         return jsonify({'success': False, 'error': 'domain_id required'}), 400
-    if not HUB_DYNADOT.is_configured():
-        return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
     conn = get_db()
     try:
-        d = conn.execute("SELECT domain_name FROM domains WHERE id=?", (domain_id,)).fetchone()
+        d = conn.execute("SELECT domain_name, registrar FROM domains WHERE id=?", (domain_id,)).fetchone()
         if not d:
             return jsonify({'success': False, 'error': 'Domain not found'}), 404
         name = d['domain_name'].lower()
+        if (d['registrar'] or '').strip().lower() == 'dynadot':
+            return jsonify({'success': True, 'domain': name, 'native': True,
+                            'message': f"{name} is a native Dynadot domain (no Other-Registrar import required)"})
+        if not HUB_DYNADOT.is_configured():
+            return jsonify({'success': False, 'error': 'Dynadot v2 not configured'}), 400
         try:
             r = HUB_DYNADOT.add_other_registrar_domains([name])
         except Exception as e:
