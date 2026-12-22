@@ -22922,7 +22922,7 @@ class TestPhase5bSecurityAndCleanClone(unittest.TestCase):
                       'CRM_TRUST_PROXY=1', 'CRM_SECURE_COOKIES=1',
                       'CRM_RESTORE_ENABLED=0', 'REDIRECT_ENGINE_BIND=0.0.0.0',
                       'REDIRECT_ENGINE_PORT=8080', 'REDIRECT_DEFAULT_CODE=301',
-                      'Tests-550%2B%20Passing'):
+                      'Tests-611%20Passing'):
             self.assertIn(frag, readme, 'README missing: ' + frag)
         self.assertNotIn('536%2B', readme)
 
