@@ -18,7 +18,7 @@ python-dotenv==1.2.4
 requests==2.34.2
 
 # --- Background jobs (sync loops, DNS verification) ---
-APScheduler==3.11.3
+APScheduler==3.11.4
 
 # --- Timezone handling ---
 pytz==2026.6
